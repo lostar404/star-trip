@@ -314,19 +314,27 @@ function ticketHtml(t) {
 // 星星玻璃瓶：完成的旅程變成星星，顏色就是當初選的機票顏色
 const STAR_PATH = 'M0,-10 L2.9,-3.6 9.5,-3.1 4.5,1.3 5.9,8.1 0,4.6 -5.9,8.1 -4.5,1.3 -9.5,-3.1 -2.9,-3.6 Z';
 function jarHtml(trips, size = 1) {
-  const n = trips.length, shown = trips.slice(0, 36);
-  // 星星從瓶底往上堆，每排錯開一點，看起來比較自然
+  const n = trips.length, shown = trips.slice(0, 30);
+  // 顏色變深，用來畫星星的厚度
+  const darken = (hex, f) => { const v = parseInt(String(hex).slice(1, 7), 16) || 0xFFC861; return '#' + [v >> 16 & 255, v >> 8 & 255, v & 255].map(c => Math.round(c * f).toString(16).padStart(2, '0')).join(''); };
+  // 星星從瓶底往上堆，每排錯開一點，看起來比較自然；每顆用「深色厚度＋本體＋光影＋高光」做出立體糖果感
   const stars = shown.map((t, k) => {
-    const row = Math.floor(k / 6), col = k % 6;
-    const x = 52 + col * 19 + (row % 2 ? 9 : 0) + ((k * 7) % 5) - 2;
-    const y = 196 - row * 17 - ((k * 3) % 4);
-    const rot = (k * 37) % 72 - 36;
-    return `<path d="${STAR_PATH}" transform="translate(${x} ${y}) rotate(${rot}) scale(0.95)" fill="${esc(t.color)}" stroke="rgba(255,255,255,.55)" stroke-width="1" stroke-linejoin="round" filter="url(#glow)"/>`;
+    const row = Math.floor(k / 5), col = k % 5;
+    const x = 52 + col * 24 + (row % 2 ? 12 : 0) + ((k * 7) % 5) - 2;
+    const y = 192 - row * 20 - ((k * 3) % 4);
+    const rot = (k * 37) % 72 - 36, c = /^#[0-9A-Fa-f]{6}$/.test(t.color) ? t.color : '#FFC861';
+    return `<g transform="translate(${x} ${y}) rotate(${rot}) scale(1.25)" filter="url(#glow)">
+      <path d="${STAR_PATH}" transform="translate(1.1 1.6)" fill="${darken(c, 0.62)}" stroke="${darken(c, 0.62)}" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="${STAR_PATH}" fill="${c}" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="${STAR_PATH}" fill="url(#shine)"/>
+      <ellipse cx="-2.6" cy="-3.6" rx="2.2" ry="1.2" transform="rotate(-30 -2.6 -3.6)" fill="#fff" opacity=".85"/>
+    </g>`;
   }).join('');
   return `<div class="jar" style="height:${250 * size}px">
     <svg viewBox="0 0 200 240" width="${200 * size}" height="${240 * size}" role="img" aria-label="星星玻璃瓶，${n} 顆星星">
       <defs>
-        <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="1.8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <radialGradient id="shine" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></radialGradient>
         <linearGradient id="glass" x1="0" x2="1"><stop offset="0" stop-color="#B9AEFF" stop-opacity=".18"/><stop offset=".5" stop-color="#B9AEFF" stop-opacity=".05"/><stop offset="1" stop-color="#B9AEFF" stop-opacity=".15"/></linearGradient>
       </defs>
       <rect x="72" y="6" width="56" height="24" rx="6" fill="#C9A27A"/><rect x="72" y="6" width="56" height="7" rx="3" fill="#E0BE96"/>
