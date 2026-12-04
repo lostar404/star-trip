@@ -312,6 +312,7 @@ function ticketHtml(t) {
   </button>`;
 }
 // 星星玻璃瓶：完成的旅程變成星星，顏色就是當初選的機票顏色
+const JAR_PATH = 'M66 30 H134 V44 Q134 50 142 54 Q178 66 178 104 V198 Q178 222 154 222 H46 Q22 222 22 198 V104 Q22 66 58 54 Q66 50 66 44 Z';
 const STAR_PATH = 'M0,-10 L2.9,-3.6 9.5,-3.1 4.5,1.3 5.9,8.1 0,4.6 -5.9,8.1 -4.5,1.3 -9.5,-3.1 -2.9,-3.6 Z';
 function jarHtml(trips, size = 1) {
   const n = trips.length, shown = trips.slice(0, 30);
@@ -323,12 +324,12 @@ function jarHtml(trips, size = 1) {
     const x = 52 + col * 24 + (row % 2 ? 12 : 0) + ((k * 7) % 5) - 2;
     const y = 192 - row * 20 - ((k * 3) % 4);
     const rot = (k * 37) % 72 - 36, c = /^#[0-9A-Fa-f]{6}$/.test(t.color) ? t.color : '#FFC861';
-    return `<g transform="translate(${x} ${y}) rotate(${rot}) scale(1.25)" filter="url(#glow)">
+    return `<g class="js" data-d="${(0.6 + ((k * 13) % 9) / 10).toFixed(1)}"><g transform="translate(${x} ${y}) rotate(${rot}) scale(1.25)" filter="url(#glow)">
       <path d="${STAR_PATH}" transform="translate(1.1 1.6)" fill="${darken(c, 0.62)}" stroke="${darken(c, 0.62)}" stroke-width="1.6" stroke-linejoin="round"/>
       <path d="${STAR_PATH}" fill="${c}" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>
       <path d="${STAR_PATH}" fill="url(#shine)"/>
       <ellipse cx="-2.6" cy="-3.6" rx="2.2" ry="1.2" transform="rotate(-30 -2.6 -3.6)" fill="#fff" opacity=".85"/>
-    </g>`;
+    </g></g>`;
   }).join('');
   return `<div class="jar" style="height:${250 * size}px">
     <svg viewBox="0 0 200 240" width="${200 * size}" height="${240 * size}" role="img" aria-label="星星玻璃瓶，${n} 顆星星">
@@ -338,8 +339,9 @@ function jarHtml(trips, size = 1) {
         <linearGradient id="glass" x1="0" x2="1"><stop offset="0" stop-color="#B9AEFF" stop-opacity=".18"/><stop offset=".5" stop-color="#B9AEFF" stop-opacity=".05"/><stop offset="1" stop-color="#B9AEFF" stop-opacity=".15"/></linearGradient>
       </defs>
       <rect x="72" y="6" width="56" height="24" rx="6" fill="#C9A27A"/><rect x="72" y="6" width="56" height="7" rx="3" fill="#E0BE96"/>
-      <path d="M66 30 H134 V44 Q134 50 142 54 Q178 66 178 104 V198 Q178 222 154 222 H46 Q22 222 22 198 V104 Q22 66 58 54 Q66 50 66 44 Z" fill="url(#glass)" stroke="rgba(205,198,255,.65)" stroke-width="2.5"/>
-      ${stars}
+      <path d="${JAR_PATH}" fill="url(#glass)" stroke="rgba(205,198,255,.65)" stroke-width="2.5"/>
+      <clipPath id="jarClip"><path d="${JAR_PATH}"/></clipPath>
+      <g clip-path="url(#jarClip)">${stars}</g>
       <path d="M40 100 Q38 150 42 196" stroke="rgba(255,255,255,.35)" stroke-width="6" stroke-linecap="round" fill="none"/>
       <path d="M56 92 Q53 110 55 128" stroke="rgba(255,255,255,.25)" stroke-width="3" stroke-linecap="round" fill="none"/>
       <path d="M66 30 H134" stroke="rgba(205,198,255,.65)" stroke-width="2.5"/>
@@ -703,11 +705,17 @@ screens.bank = () => {
   <p class="eyebrow" style="color:var(--purple)">TICKET BANK</p>
   <h1>機票存錢筒</h1>
   ${jarHtml(done)}
+  ${done.length && tiltNeedsPermission && !store.get('st.tilt') && !reduceMotion ? '<button class="btn sec small" id="tiltBtn">開啟傾斜效果：搖搖手機，星星會滑動</button>' : ''}
   ${done.length ? `<div class="grid2">${done.map((t, k) => `<button class="mini" data-trip="${t.id}" style="${k === 0 ? 'border-color:var(--gold)' : ''}">
       <div class="r">${esc(t.from_code)} → ${esc(t.to_code)}</div><div class="n">${esc(t.name)}</div>
       <div class="d">${fmtDate(t.completed_at.slice(0, 10)).slice(0, 7)}・${t.trip_members.length} 位船員</div></button>`).join('')}</div>`
       : '<div class="empty">還沒有完成的旅程<br>旅行結束後，在航程頁按「完成旅行」<br>機票會變成星星，收進玻璃瓶裡</div>'}
 </section>`;
+};
+
+screens.bank.mount = () => {
+  const b = $('#tiltBtn');
+  if (b) b.onclick = async () => { if (await enableTilt()) { b.remove(); toast('傾斜手機看看吧！'); } else toast('沒有取得權限，可以到設定裡允許「動作與方向」'); };
 };
 
 screens.profile = () => {
@@ -771,6 +779,35 @@ function saveIdImage(code) {
   });
 }
 
+// ===== 傾斜手機：瓶子裡的星星往低的那一邊滑 =====
+const tilt = { x: 0, y: 0, tx: 0, ty: 0, on: false };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const tiltNeedsPermission = typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';
+function onOrient(e) {
+  if (e.gamma == null) return;
+  tilt.tx = Math.max(-1, Math.min(1, e.gamma / 35));                 // 左右傾斜
+  tilt.ty = Math.max(-1, Math.min(1, ((e.beta ?? 45) - 45) / 35));  // 前後傾斜（平常拿手機大約 45 度）
+}
+function tiltLoop() {
+  tilt.x += (tilt.tx - tilt.x) * 0.12; tilt.y += (tilt.ty - tilt.y) * 0.12;
+  document.querySelectorAll('.jar .js').forEach(g => {
+    const d = +g.dataset.d;
+    g.setAttribute('transform', `translate(${(tilt.x * 9 * d).toFixed(2)} ${(tilt.y * 4 * d).toFixed(2)})`);
+  });
+  requestAnimationFrame(tiltLoop);
+}
+function startTilt() {
+  if (tilt.on || reduceMotion) return;
+  tilt.on = true; addEventListener('deviceorientation', onOrient); requestAnimationFrame(tiltLoop);
+}
+// iPhone 要使用者按過才能取得手機角度
+async function enableTilt() {
+  if (tiltNeedsPermission) {
+    try { if (await DeviceOrientationEvent.requestPermission() !== 'granted') return false; } catch { return false; }
+  }
+  store.set('st.tilt', true); startTilt(); return true;
+}
+
 // ===== 路由 =====
 async function go(name, params = {}, opts = {}) {
   const sc = screens[name];
@@ -809,6 +846,10 @@ $nav.addEventListener('click', e => {
 });
 
 // ===== 啟動 =====
+// Android 直接啟用傾斜效果；iPhone 允許過一次後，之後點一下畫面就自動啟用
+if (!tiltNeedsPermission) startTilt();
+else if (store.get('st.tilt')) document.addEventListener('click', () => enableTilt(), { once: true });
+
 (async function boot() {
   const url = new URL(location.href);
   const j = url.searchParams.get('join');
