@@ -34,17 +34,17 @@
 </style>
 </head>
 <body>
-<canvas id="stage" aria-label="3D 糖果星星，手指在正面或背面塗色"></canvas>
+<canvas id="stage" aria-label="糖果星星，手指在上面塗色"></canvas>
 <div class="top">
   <a class="icon-btn" href="./" aria-label="返回"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></a>
   <div class="grow"><p class="eyebrow">PAINT YOUR STAR</p><b>幫這趟旅程的星星上色</b></div>
 </div>
-<p class="hint" id="hint">一指塗色・拖動星星外面或兩指旋轉</p>
+<p class="hint" id="hint">一指塗色・按「翻面」畫背面・兩指縮放</p>
 <div class="tools">
   <div class="pal" id="pal" role="group" aria-label="顏色"></div>
   <div class="tb">
-    <button id="modeBtn" aria-pressed="false" aria-label="切換旋轉模式">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 11-3-6.7L21 8M21 3v5h-5"/></svg>旋轉</button>
+    <button id="flipBtn" aria-label="翻面">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg><span id="sideLabel">正面</span></button>
     <div class="sizes" role="group" aria-label="筆刷大小">
       <button data-size="0.03" aria-label="細"><span style="width:6px;height:6px"></span></button>
       <button data-size="0.06" aria-label="中" aria-pressed="true"><span style="width:11px;height:11px"></span></button>
@@ -104,13 +104,10 @@ function starShape() {
   return s;
 }
 const shape = starShape();
-const DEPTH = 0.26, BEVEL = 0.1;
-const body = new THREE.ExtrudeGeometry(shape, { depth: DEPTH, bevelEnabled: true, bevelThickness: BEVEL, bevelSize: 0.08, bevelSegments: 8, curveSegments: 16 });
-body.translate(0, 0, -DEPTH / 2);
-const FACE_Z = DEPTH / 2 + BEVEL;
+// 沒有側邊：正面和背面兩片貼在一起，中間只隔一點點距離
+const FACE_Z = 0.002;
 const candy = { roughness: 0.18, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06 };
 const star = new THREE.Group();
-star.add(new THREE.Mesh(body, new THREE.MeshPhysicalMaterial({ color: '#F2B94A', ...candy })));
 
 // 正面和背面的畫布
 const TEX = 512;
@@ -122,14 +119,14 @@ function makeFace(back) {
   const uv = geo.attributes.uv, ps = geo.attributes.position;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, (ps.getX(i) + 1.05) / 2.1, (ps.getY(i) + 1.05) / 2.1);
   if (back) geo.rotateY(Math.PI);
-  geo.translate(0, 0, back ? -FACE_Z - 0.002 : FACE_Z + 0.002);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({ map: tex, ...candy, polygonOffset: true, polygonOffsetFactor: -2 }));
+  geo.translate(0, 0, back ? -FACE_Z : FACE_Z);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({ map: tex, ...candy }));
   mesh.userData = { cv, g, tex };
   star.add(mesh);
   return mesh;
 }
 const faces = [makeFace(false), makeFace(true)];
-star.rotation.set(-0.12, 0.35, 0);
+star.rotation.set(0, 0, 0);
 scene.add(star);
 
 // 3D 畫布只放在工具列上方，鏡頭距離依畫面大小計算，讓整顆星星一定完整入鏡
@@ -147,10 +144,19 @@ function resize() {
   camera.position.z = baseZ;
 }
 addEventListener('resize', resize); addEventListener('load', resize); resize();
-(function loop() { renderer.render(scene, camera); requestAnimationFrame(loop); })();
+// 翻面動畫
+let flipTo = 0, flipFrom = 0, flipStart = 0;
+(function loop(t) {
+  if (flipStart) {
+    const k = Math.min(1, (t - flipStart) / 500), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    star.rotation.y = flipFrom + (flipTo - flipFrom) * e;
+    if (k === 1) flipStart = 0;
+  }
+  renderer.render(scene, camera); requestAnimationFrame(loop);
+})(0);
 
 // ---------- 工具 ----------
-let color = COLORS[0], size = 0.06, eraser = false, rotateMode = false;
+let color = COLORS[0], size = 0.06, eraser = false, back = false;
 const pal = document.getElementById('pal');
 pal.innerHTML = COLORS.map((c, k) => `<button data-c="${c}" style="background:${c}" aria-label="顏色 ${k + 1}" aria-pressed="${k === 0}"></button>`).join('')
   + '<button class="wheel-btn" id="wheelBtn" aria-label="用色環選顏色"></button>';
@@ -200,10 +206,14 @@ document.getElementById('wheelOk').onclick = () => {
   document.getElementById('wheelBtn').setAttribute('aria-pressed', true);
 };
 document.querySelectorAll('.sizes button').forEach(b => b.onclick = () => { size = +b.dataset.size; document.querySelectorAll('.sizes button').forEach(x => x.setAttribute('aria-pressed', x === b)); });
-const eraserBtn = document.getElementById('eraser'), modeBtn = document.getElementById('modeBtn');
-function setPressed() { eraserBtn.setAttribute('aria-pressed', eraser); modeBtn.setAttribute('aria-pressed', rotateMode); }
+const eraserBtn = document.getElementById('eraser');
+function setPressed() { eraserBtn.setAttribute('aria-pressed', eraser); }
 eraserBtn.onclick = () => { eraser = !eraser; setPressed(); };
-modeBtn.onclick = () => { rotateMode = !rotateMode; setPressed(); document.getElementById('hint').textContent = rotateMode ? '旋轉模式：一指轉動星星' : '一指塗色・拖動星星外面或兩指旋轉'; };
+document.getElementById('flipBtn').onclick = () => {
+  back = !back;
+  flipFrom = star.rotation.y; flipTo = back ? Math.PI : 0; flipStart = performance.now();
+  document.getElementById('sideLabel').textContent = back ? '背面' : '正面';
+};
 
 // 復原：每一筆畫之前存一份被畫的那一面
 const history = [];
@@ -234,7 +244,7 @@ function paintTo(p) {
 
 // ---------- 手勢：一指塗色、兩指旋轉縮放 ----------
 const pts = new Map();
-let painting = false, spinning = false, prev = null, pinch0 = 0, camZ0 = 4.2;
+let painting = false, pinch0 = 0, camZ0 = 4.2;
 // 擋掉 iPhone Safari 內建的雙指縮放頁面，不然它會取消觸控事件，雙指旋轉就會中斷
 ['touchstart', 'touchmove'].forEach(t => canvas.addEventListener(t, e => e.preventDefault(), { passive: false }));
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
@@ -254,19 +264,17 @@ canvas.addEventListener('pointerdown', e => {
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   document.getElementById('hint').style.opacity = '0';
   if (pts.size === 1) {
-    const p = rotateMode ? null : hitAt(e.clientX, e.clientY);
+    const p = flipStart ? null : hitAt(e.clientX, e.clientY);   // 翻面動畫進行中不塗色
     if (p) pending = { queue: [p], timer: setTimeout(startPainting, PAINT_DELAY) };
-    else spinning = true;   // 旋轉模式，或手指落在星星外面：一指拖動就是旋轉
   }
   if (pts.size === 2) {
     cancelPending();
     // 已經開始畫了才多一根手指：撤銷這一筆
     if (painting) { const h = history.pop(); if (h) h.forEach(({ f, d }) => { f.userData.g.putImageData(d, 0, 0); refresh(f); }); }
-    painting = false; spinning = false; last = null;
+    painting = false; last = null;
     const [a, b] = [...pts.values()];
     pinch0 = Math.hypot(a.x - b.x, a.y - b.y); camZ0 = camera.position.z;
   }
-  prev = center();
 });
 canvas.addEventListener('pointermove', e => {
   if (!pts.has(e.pointerId)) return;
@@ -277,27 +285,19 @@ canvas.addEventListener('pointermove', e => {
     if (p) paintTo(p); else last = null;
     return;
   }
-  if (pts.size === 2 || (spinning && pts.size === 1)) {
-    const c = center();
-    star.rotation.y += (c.x - prev.x) * 0.01;
-    star.rotation.x = Math.max(-1.4, Math.min(1.4, star.rotation.x + (c.y - prev.y) * 0.01));
-    prev = c;
-    if (pts.size === 2) {
-      const [a, b] = [...pts.values()];
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinch0) camera.position.z = Math.max(baseZ * 0.55, Math.min(baseZ * 1.4, camZ0 * pinch0 / d));
-    }
+  if (pts.size === 2 && pinch0) {   // 兩指只用來縮放
+    const [a, b] = [...pts.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    camera.position.z = Math.max(baseZ * 0.55, Math.min(baseZ * 1.4, camZ0 * pinch0 / d));
   }
 });
 // 很快點一下就放開：等待還沒結束也要畫上那一點
 const end = e => {
   if (pending && pts.size === 1) startPainting();
   pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0;
-  if (!pts.size) { painting = false; spinning = false; last = null; }
-  prev = center();
+  if (!pts.size) { painting = false; last = null; }
 };
 canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
-function center() { const a = [...pts.values()]; if (!a.length) return null; return { x: a.reduce((s, p) => s + p.x, 0) / a.length, y: a.reduce((s, p) => s + p.y, 0) / a.length }; }
 
 // ---------- 儲存（試畫版：先存一張預覽圖，之後接上投入黑洞） ----------
 document.getElementById('save').onclick = () => {
