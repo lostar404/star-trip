@@ -119,7 +119,10 @@ scene.add(star);
 // 3D 畫布只放在工具列上方，鏡頭距離依畫面大小計算，讓整顆星星一定完整入鏡
 let baseZ = 4.2;
 function resize() {
-  const w = innerWidth, h = Math.max(200, innerHeight - document.querySelector('.tools').offsetHeight);
+  // 畫布從標題下方開始、到工具列上方為止，星星就會在中間的空白區置中
+  const top = Math.round(document.querySelector('.top').getBoundingClientRect().bottom);
+  const w = innerWidth, h = Math.max(200, innerHeight - document.querySelector('.tools').offsetHeight - top);
+  canvas.style.top = top + 'px';
   canvas.style.height = h + 'px';
   renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();
