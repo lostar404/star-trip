@@ -13,7 +13,7 @@
   .top{position:fixed;left:0;right:0;top:0;padding:22px 20px;display:flex;align-items:center;gap:12px;z-index:2;pointer-events:none}
   .top > *{pointer-events:auto}
   .tools{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(18px + env(safe-area-inset-bottom,0px));background:rgba(22,28,58,.92);border-top:1px solid var(--line);border-radius:22px 22px 0 0;display:flex;flex-direction:column;gap:12px;z-index:2;backdrop-filter:blur(8px)}
-  .pal{display:flex;gap:8px;overflow-x:auto;padding:2px}
+  .pal{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;justify-items:center;padding:2px}
   .pal button{width:38px;height:38px;border-radius:50%;border:2px solid var(--line);flex-shrink:0;cursor:pointer}
   .pal button[aria-pressed="true"]{border:3px solid #fff;transform:scale(1.08)}
   .pal label{width:38px;height:38px;border-radius:50%;border:2px dashed var(--line2);flex-shrink:0;display:flex;align-items:center;justify-content:center;margin:0;color:var(--sub);font-size:20px;position:relative;overflow:hidden}
@@ -21,7 +21,7 @@
   .tb{display:flex;gap:8px;align-items:center}
   .tb button{height:44px;min-width:44px;padding:0 12px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px}
   .tb button[aria-pressed="true"]{background:var(--text);color:var(--ink);font-weight:700}
-  .sliders{display:flex;gap:16px}
+  .sliders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px}
   .sl{flex:1;min-width:0;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--sub2)}
   .sl input{flex:1;min-width:0;accent-color:var(--gold);height:28px}
   .sl .dot{width:24px;height:24px;flex-shrink:0;display:flex;align-items:center;justify-content:center}
@@ -48,6 +48,7 @@
   <div class="pal" id="pal" role="group" aria-label="顏色"></div>
   <div class="sliders">
     <label class="sl" style="margin:0"><span class="dot" aria-hidden="true"><span id="sizeDot"></span></span><input type="range" id="sizeRange" min="1" max="20" value="6" aria-label="筆刷粗細"></label>
+    <label class="sl" style="margin:0">虛化<input type="range" id="softRange" min="0" max="100" value="0" aria-label="邊緣虛化程度"><span class="val" id="softVal">0%</span></label>
     <label class="sl" style="margin:0">透明<input type="range" id="alphaRange" min="10" max="100" value="100" aria-label="筆刷透明度"><span class="val" id="alphaVal">100%</span></label>
   </div>
   <div class="tb">
@@ -175,7 +176,7 @@ let flipTo = 0, flipFrom = 0, flipStart = 0;
 })(0);
 
 // ---------- 工具 ----------
-let color = COLORS[0], size = 0.06, alpha = 1, eraser = false, back = false;
+let color = COLORS[0], size = 0.06, alpha = 1, soft = 0, eraser = false, back = false;
 const pal = document.getElementById('pal');
 // 色環按鈕放在最前面，不會被擠到畫面外
 pal.innerHTML = '<button class="wheel-btn" id="wheelBtn" aria-label="用色環選顏色"></button>'
@@ -226,15 +227,17 @@ document.getElementById('wheelOk').onclick = () => {
   document.getElementById('wheelBtn').setAttribute('aria-pressed', true);
 };
 // 粗細與透明度拉桿；左邊的圓點用目前的顏色、粗細和透明度即時預覽
-const sizeRange = document.getElementById('sizeRange'), alphaRange = document.getElementById('alphaRange');
+const sizeRange = document.getElementById('sizeRange'), alphaRange = document.getElementById('alphaRange'), softRange = document.getElementById('softRange');
 function updateBrushPreview() {
-  size = sizeRange.value / 100; alpha = alphaRange.value / 100;
+  size = sizeRange.value / 100; alpha = alphaRange.value / 100; soft = softRange.value / 100;
   const d = Math.max(3, Math.round(size * 110)), dotEl = document.getElementById('sizeDot');
   dotEl.style.width = dotEl.style.height = Math.min(24, d) + 'px';
   dotEl.style.background = eraser ? '#' + BASE.getHexString() : color; dotEl.style.opacity = alpha;
+  dotEl.style.filter = soft ? `blur(${(soft * Math.min(24, d) / 4).toFixed(1)}px)` : 'none';
   document.getElementById('alphaVal').textContent = alphaRange.value + '%';
+  document.getElementById('softVal').textContent = softRange.value + '%';
 }
-sizeRange.oninput = alphaRange.oninput = updateBrushPreview;
+sizeRange.oninput = alphaRange.oninput = softRange.oninput = updateBrushPreview;
 updateBrushPreview();
 const eraserBtn = document.getElementById('eraser');
 function setPressed() { eraserBtn.setAttribute('aria-pressed', eraser); updateBrushPreview(); }
@@ -273,14 +276,37 @@ function beginStroke() {
     u.layer.getContext('2d').clearRect(0, 0, TEX, TEX);
   });
 }
+// 虛化筆刷：預先畫好一顆「中心實、邊緣漸淡」的筆觸圓點，沿著手指軌跡一顆顆蓋上去
+let dab = null, dabKey = '';
+function getDab(c) {
+  const key = c + size + soft;
+  if (key === dabKey) return dab;
+  const R = size * TEX / 2, D = Math.ceil(R * 2) + 2;
+  dab = document.createElement('canvas'); dab.width = dab.height = D;
+  const dg = dab.getContext('2d'), rgb = new THREE.Color(c), col = a => `rgba(${rgb.r * 255 | 0},${rgb.g * 255 | 0},${rgb.b * 255 | 0},${a})`;
+  const gr = dg.createRadialGradient(D / 2, D / 2, 0, D / 2, D / 2, R);
+  gr.addColorStop(0, col(1)); gr.addColorStop(Math.max(0, 1 - soft), col(1)); gr.addColorStop(1, col(0));
+  dg.fillStyle = gr; dg.beginPath(); dg.arc(D / 2, D / 2, R, 0, Math.PI * 2); dg.fill();
+  dabKey = key; return dab;
+}
 let last = null;
 function paintTo(p) {
-  const u = p.face.userData, lg = u.layer.getContext('2d');
-  lg.strokeStyle = lg.fillStyle = eraser ? '#' + BASE.getHexString() : color;
-  lg.lineWidth = size * TEX; lg.lineCap = lg.lineJoin = 'round';
-  lg.beginPath();
-  if (last && last.face === p.face) { lg.moveTo(last.x, last.y); lg.lineTo(p.x, p.y); lg.stroke(); }
-  else { lg.arc(p.x, p.y, size * TEX / 2, 0, Math.PI * 2); lg.fill(); }
+  const u = p.face.userData, lg = u.layer.getContext('2d'), c = eraser ? '#' + BASE.getHexString() : color;
+  const cont = last && last.face === p.face;
+  if (soft > 0) {
+    const d = getDab(c), h = d.width / 2, gap = Math.max(1, size * TEX * 0.12);
+    const from = cont ? last : p, n = cont ? Math.max(1, Math.ceil(Math.hypot(p.x - from.x, p.y - from.y) / gap)) : 1;
+    for (let k = cont ? 1 : 0; k <= n; k++) {
+      const x = from.x + (p.x - from.x) * (k / n), y = from.y + (p.y - from.y) * (k / n);
+      lg.drawImage(d, x - h, y - h);
+    }
+  } else {
+    lg.strokeStyle = lg.fillStyle = c;
+    lg.lineWidth = size * TEX; lg.lineCap = lg.lineJoin = 'round';
+    lg.beginPath();
+    if (cont) { lg.moveTo(last.x, last.y); lg.lineTo(p.x, p.y); lg.stroke(); }
+    else { lg.arc(p.x, p.y, size * TEX / 2, 0, Math.PI * 2); lg.fill(); }
+  }
   last = p;
   // 合成：原本的畫面＋這一筆（套用透明度）
   u.g.globalAlpha = 1; u.g.drawImage(u.base, 0, 0);
