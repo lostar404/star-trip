@@ -11,7 +11,7 @@ const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const DOMAINS = ['star-trip.invalid', 'star-trip.example.com'];
 const TRIP_COLORS = ['#FFC861', '#7FE0C4', '#FF9E7A', '#B9AEFF', '#8EC5FF'];
 const AVATAR_COLORS = ['#FF9E7A', '#7FE0C4', '#B9AEFF', '#8EC5FF', '#FFC861', '#F5A3C7'];
-const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading', 'profile']);
+const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading', 'profile', 'notices']);
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
@@ -163,7 +163,7 @@ async function loadProfile() {
 }
 async function loadTrips() {
   const { data, error } = await sb.from('trips')
-    .select('id,name,from_code,to_code,start_date,end_date,color,owner_id,completed_at,created_at,trip_members(role,user_id,profiles(nickname,color))')
+    .select('id,name,from_code,to_code,start_date,end_date,color,owner_id,completed_at,created_at,trip_members(role,user_id,joined_at,profiles(nickname,color))')
     .order('created_at', { ascending: false });
   if (error) throw error;
   state.trips = data || [];
@@ -320,25 +320,62 @@ function holeHtml(n, size = 1) {
 screens.home = () => {
   const active = state.trips.filter(t => !t.completed_at);
   const done = state.trips.length - active.length;
+  const unread = notices().filter(n => n.unread).length;
   return `
 <section class="screen">
   <div class="planet" aria-hidden="true"></div>
+  <div class="row" style="justify-content:flex-end;margin-bottom:-6px">
+    <button class="icon-btn" id="bellBtn" aria-label="通知${unread ? `，${unread} 則未讀` : ''}" style="position:relative">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>
+      ${unread ? `<span class="nav-badge" style="background:var(--coral);top:-4px;right:-4px">${unread}</span>` : ''}
+    </button>
+  </div>
   <div class="row">
     <button id="meBtn" aria-label="個人檔案" style="background:none;border:none;padding:0;cursor:pointer">${avatarHtml(state.profile, 'lg')}</button>
     <div class="grow"><p class="eyebrow">MISSION CONTROL</p><h1>我的旅行</h1></div>
     <button class="btn" id="newBtn" style="width:auto;height:46px;padding:0 16px;font-size:16px;border-radius:16px">＋ 新航程</button>
   </div>
-  <div class="row" style="justify-content:space-between"><span class="sub">待發射・${active.length} 張登機證</span><button class="chip" id="joinBtn" style="background:transparent;cursor:pointer;min-height:32px">輸入邀請碼</button></div>
-  ${active.length ? active.map(ticketHtml).join('') : `<div class="empty">還沒有任何航程<br>按「＋ 新航程」建立第一張機票，<br>或輸入朋友給的邀請碼登艦</div>`}
+  <span class="sub">待發射・${active.length} 張登機證</span>
+  ${active.length ? active.map(ticketHtml).join('') : `<div class="empty">還沒有任何航程<br>按「＋ 新航程」建立第一張機票，<br>或點右下角的登艦，輸入朋友給的邀請碼</div>`}
   <button class="card" id="bankBtn" style="text-align:left;color:var(--text);cursor:pointer;margin-top:6px">${holeHtml(done, .7)}</button>
 </section>`;
 };
 screens.home.mount = () => {
   $('#meBtn').onclick = () => go('profile');
   $('#newBtn').onclick = () => go('newTrip');
-  $('#joinBtn').onclick = () => go('join');
+  $('#bellBtn').onclick = () => go('notices');
   $('#bankBtn').onclick = () => go('bank');
 };
+
+// 通知：別人加入了我參加的航程（依加入時間判斷是否未讀）
+function notices() {
+  if (!state.user) return [];
+  const seen = new Date(store.get('st.noticeSeen.' + state.user.id) || 0);
+  const list = [];
+  for (const t of state.trips) {
+    const mine = t.trip_members.find(m => m.user_id === state.user.id);
+    if (!mine) continue;
+    for (const m of t.trip_members) {
+      if (m.user_id === state.user.id || new Date(m.joined_at) <= new Date(mine.joined_at)) continue;
+      list.push({ who: m.profiles, trip: t, at: m.joined_at, unread: new Date(m.joined_at) > seen });
+    }
+  }
+  return list.sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 50);
+}
+screens.notices = () => {
+  const list = notices();
+  return `
+<section class="screen">
+  <div>${backBtn('home')}</div>
+  <p class="eyebrow">NOTIFICATIONS</p>
+  <h1>通知</h1>
+  ${list.length ? list.map(n => `<button class="card" data-trip="${n.trip.id}" style="display:flex;gap:12px;align-items:center;text-align:left;color:var(--text);cursor:pointer;${n.unread ? 'border-color:var(--coral)' : ''}">
+      ${avatarHtml(n.who)}<span class="grow"><b>${esc(n.who?.nickname)}</b> 登上了「${esc(n.trip.name)}」<br><span class="sub">${new Date(n.at).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></span>
+      ${n.unread ? '<span class="chip" style="border-color:var(--coral);color:var(--coral)">新</span>' : ''}</button>`).join('')
+      : '<div class="empty">目前沒有通知<br>朋友用邀請碼登上你的航程時，會出現在這裡</div>'}
+</section>`;
+};
+screens.notices.mount = () => { store.set('st.noticeSeen.' + state.user.id, new Date().toISOString()); };
 
 screens.newTrip = () => `
 <section class="screen">
