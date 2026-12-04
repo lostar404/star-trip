@@ -238,17 +238,31 @@ let painting = false, spinning = false, prev = null, pinch0 = 0, camZ0 = 4.2;
 // 擋掉 iPhone Safari 內建的雙指縮放頁面，不然它會取消觸控事件，雙指旋轉就會中斷
 ['touchstart', 'touchmove'].forEach(t => canvas.addEventListener(t, e => e.preventDefault(), { passive: false }));
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+// 單指碰到星星時先等一下：這段時間內第二根手指到了，就當成旋轉縮放，完全不塗色
+const PAINT_DELAY = 80;
+let pending = null;   // { timer, queue: [塗色點...] }
+function startPainting() {
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  const q = pending.queue; pending = null;
+  snapshot(faces); painting = true; last = null;
+  q.forEach(p => p ? paintTo(p) : (last = null));
+}
+function cancelPending() { if (pending) { clearTimeout(pending.timer); pending = null; } }
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   document.getElementById('hint').style.opacity = '0';
   if (pts.size === 1) {
     const p = rotateMode ? null : hitAt(e.clientX, e.clientY);
-    if (p) { snapshot(faces); painting = true; last = null; paintTo(p); }
+    if (p) pending = { queue: [p], timer: setTimeout(startPainting, PAINT_DELAY) };
     else spinning = true;   // 旋轉模式，或手指落在星星外面：一指拖動就是旋轉
   }
   if (pts.size === 2) {
-    painting = false; last = null;
+    cancelPending();
+    // 已經開始畫了才多一根手指：撤銷這一筆
+    if (painting) { const h = history.pop(); if (h) h.forEach(({ f, d }) => { f.userData.g.putImageData(d, 0, 0); refresh(f); }); }
+    painting = false; spinning = false; last = null;
     const [a, b] = [...pts.values()];
     pinch0 = Math.hypot(a.x - b.x, a.y - b.y); camZ0 = camera.position.z;
   }
@@ -257,6 +271,7 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   if (!pts.has(e.pointerId)) return;
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pending && pts.size === 1) { pending.queue.push(hitAt(e.clientX, e.clientY)); return; }
   if (painting && pts.size === 1) {
     const p = hitAt(e.clientX, e.clientY);
     if (p) paintTo(p); else last = null;
@@ -274,7 +289,13 @@ canvas.addEventListener('pointermove', e => {
     }
   }
 });
-const end = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; if (!pts.size) { painting = false; spinning = false; last = null; } prev = center(); };
+// 很快點一下就放開：等待還沒結束也要畫上那一點
+const end = e => {
+  if (pending && pts.size === 1) startPainting();
+  pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0;
+  if (!pts.size) { painting = false; spinning = false; last = null; }
+  prev = center();
+};
 canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
 function center() { const a = [...pts.values()]; if (!a.length) return null; return { x: a.reduce((s, p) => s + p.x, 0) / a.length, y: a.reduce((s, p) => s + p.y, 0) / a.length }; }
 
