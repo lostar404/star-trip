@@ -5,6 +5,7 @@
   --ink:#1A1430;--safe-b:env(safe-area-inset-bottom,0px);
 }
 *{box-sizing:border-box}
+[hidden]{display:none !important}
 html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font-family:'Noto Sans TC',sans-serif;-webkit-tap-highlight-color:transparent}
 body{background-image:radial-gradient(1.5px 1.5px at 50px 70px,#fff,transparent),radial-gradient(1px 1px at 140px 170px,#C9CFFF,transparent),radial-gradient(1.5px 1.5px at 330px 110px,#fff,transparent),radial-gradient(1px 1px at 240px 30px,#FFE0A3,transparent),radial-gradient(1px 1px at 20px 230px,#C9CFFF,transparent);background-size:390px 280px}
 button,input{font-family:inherit;font-size:16px}
