@@ -1,9 +1,6 @@
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { sb } from './config.js?v=12';
 
 // ===== 設定 =====
-const SUPABASE_URL = 'https://muxqzevxisuzwabfrfge.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_OlVvVwa6hNR1-w64a8okmA_IkdgBaZ2'; // 公開金鑰，本來就會放在網頁裡
-const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // 星際編號：8 碼，不含容易看錯的 0 O 1 I L
 const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -15,7 +12,7 @@ const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading', 'p
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
-const state = { user: null, profile: null, trips: [], screen: null, cleanup: null };
+const state = { user: null, profile: null, trips: [], screen: null, cleanup: null, dropId: null };
 
 // ===== 小工具 =====
 // 給使用者看的提示（直接顯示訊息內容）
@@ -72,7 +69,7 @@ function todayStr() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 function tripStatus(t) {
-  if (t.completed_at) return { text: '任務完成', gold: false };
+  if (t.star) return { text: '任務完成', gold: false };
   if (!t.start_date) return { text: '規劃中', gold: false };
   const today = todayStr();
   if (today < t.start_date) {
@@ -163,11 +160,16 @@ async function loadProfile() {
 }
 async function loadTrips() {
   const { data, error } = await sb.from('trips')
-    .select('id,name,from_code,to_code,start_date,end_date,color,owner_id,completed_at,created_at,trip_members(role,user_id,joined_at,profiles(nickname,color))')
+    .select('id,name,from_code,to_code,start_date,end_date,color,owner_id,created_at,trip_members(role,user_id,joined_at,profiles(nickname,color))')
     .order('created_at', { ascending: false });
   if (error) throw error;
   state.trips = data || [];
-  const done = state.trips.filter(t => t.completed_at).length;
+  // 自己畫的星星（每個人各自一顆）；還沒建立星星資料表時不影響其他功能
+  const { data: stars, error: e2 } = await sb.from('stars').select('trip_id,thumb,created_at,updated_at');
+  if (e2) console.warn('stars', e2.message);
+  const byTrip = new Map((stars || []).map(x => [x.trip_id, x]));
+  state.trips.forEach(t => { t.star = byTrip.get(t.id) || null; });
+  const done = state.trips.filter(t => t.star).length;
   const badge = document.getElementById('bankBadge');
   badge.hidden = !done; badge.textContent = done;
 }
@@ -311,6 +313,11 @@ function ticketHtml(t) {
     <span class="stub"><span class="avatars">${shown}${more}</span><span>${ms.length} 位船員</span>${st.gold ? `<b>${st.text}</b>` : `<span>${st.text}</span>`}</span>
   </button>`;
 }
+// 我已經畫好星星的旅程（新的在前面）
+const starredTrips = () => state.trips.filter(t => t.star).sort((a, b) => b.star.created_at.localeCompare(a.star.created_at));
+// 塗色頁網址：帶入航程 id 和機票顏色
+const paintUrl = t => `paint.html?trip=${t.id}&color=${String(t.color).replace('#', '')}`;
+
 // 星星玻璃瓶：完成的旅程變成星星，顏色就是當初選的機票顏色
 const JAR_PATH = 'M66 30 H134 V44 Q134 50 142 54 Q178 66 178 104 V198 Q178 222 154 222 H46 Q22 222 22 198 V104 Q22 66 58 54 Q66 50 66 44 Z';
 const STAR_PATH = 'M0,-10 L2.9,-3.6 9.5,-3.1 4.5,1.3 5.9,8.1 0,4.6 -5.9,8.1 -4.5,1.3 -9.5,-3.1 -2.9,-3.6 Z';
@@ -324,12 +331,15 @@ function jarHtml(trips, size = 1) {
     const x = 52 + col * 24 + (row % 2 ? 12 : 0) + ((k * 7) % 5) - 2;
     const y = 192 - row * 20 - ((k * 3) % 4);
     const rot = (k * 37) % 72 - 36, c = /^#[0-9A-Fa-f]{6}$/.test(t.color) ? t.color : '#FFC861';
-    return `<g class="js" data-d="${(0.6 + ((k * 13) % 9) / 10).toFixed(1)}"><g transform="translate(${x} ${y}) rotate(${rot}) scale(1.25)" filter="url(#glow)">
+    const drop = t.id === state.dropId ? ' class="drop"' : '';
+    if (t.star?.thumb) return `<g class="js" data-d="${(0.6 + ((k * 13) % 9) / 10).toFixed(1)}"><g${drop}><g transform="translate(${x} ${y}) rotate(${rot})">
+      <image href="${esc(t.star.thumb)}" x="-15" y="-15" width="30" height="30"/></g></g></g>`;
+    return `<g class="js" data-d="${(0.6 + ((k * 13) % 9) / 10).toFixed(1)}"><g${drop}><g transform="translate(${x} ${y}) rotate(${rot}) scale(1.25)" filter="url(#glow)">
       <path d="${STAR_PATH}" transform="translate(1.1 1.6)" fill="${darken(c, 0.62)}" stroke="${darken(c, 0.62)}" stroke-width="1.6" stroke-linejoin="round"/>
       <path d="${STAR_PATH}" fill="${c}" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>
       <path d="${STAR_PATH}" fill="url(#shine)"/>
       <ellipse cx="-2.6" cy="-3.6" rx="2.2" ry="1.2" transform="rotate(-30 -2.6 -3.6)" fill="#fff" opacity=".85"/>
-    </g></g>`;
+    </g></g></g>`;
   }).join('');
   return `<div class="jar" style="height:${250 * size}px">
     <svg viewBox="0 0 200 240" width="${200 * size}" height="${240 * size}" role="img" aria-label="星星玻璃瓶，${n} 顆星星">
@@ -351,7 +361,7 @@ function jarHtml(trips, size = 1) {
 }
 
 screens.home = () => {
-  const active = state.trips.filter(t => !t.completed_at);
+  const active = state.trips.filter(t => !t.star);
   const done = state.trips.length - active.length;
   const unread = notices().filter(n => n.unread).length;
   return `
@@ -371,7 +381,7 @@ screens.home = () => {
   </div>
   <span class="sub">待發射・${active.length} 張登機證</span>
   ${active.length ? active.map(ticketHtml).join('') : `<div class="empty">還沒有任何航程<br>按「＋ 新航程」建立第一張機票，<br>或點右上角的掃碼圖示，輸入朋友給的邀請碼</div>`}
-  <button class="card" id="bankBtn" style="text-align:left;color:var(--text);cursor:pointer;margin-top:6px">${jarHtml(state.trips.filter(t => t.completed_at).sort((a, b) => b.completed_at.localeCompare(a.completed_at)), .7)}</button>
+  <button class="card" id="bankBtn" style="text-align:left;color:var(--text);cursor:pointer;margin-top:6px">${jarHtml(starredTrips(), .7)}</button>
 </section>`;
 };
 screens.home.mount = () => {
@@ -530,8 +540,9 @@ screens.trip = ({ id }) => {
   const ms = [...t.trip_members].sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : 0));
   return `
 <section class="screen">
-  <div>${backBtn(t.completed_at ? 'bank' : 'home')}</div>
+  <div>${backBtn(t.star ? 'bank' : 'home')}</div>
   ${ticketHtml(t)}
+  ${t.star ? `<div class="card row"><img src="${esc(t.star.thumb)}" alt="你為這趟旅程畫的星星" width="72" height="72" style="width:72px;height:72px"><div class="grow"><b>你的星星</b><div class="sub">已收進玻璃瓶・${fmtDate(t.star.created_at.slice(0, 10))}</div></div><a class="chip" href="${paintUrl(t)}" style="text-decoration:none;color:var(--gold);border-color:var(--gold);min-height:32px">重新塗色</a></div>` : ''}
   <div class="card">
     <div class="row" style="justify-content:space-between;margin-bottom:4px"><b>船員名單</b>${role === 'owner' ? '<button class="chip" id="inviteBtn" style="background:transparent;color:var(--gold);border-color:var(--gold);cursor:pointer;min-height:32px">＋ 邀請朋友</button>' : ''}</div>
     ${ms.map(m => `<div class="member">${avatarHtml(m.profiles)}<span class="grow">${esc(m.profiles?.nickname)}${m.user_id === state.user.id ? '（你）' : ''}</span>
@@ -542,7 +553,7 @@ screens.trip = ({ id }) => {
   <div class="note">行程卡片拖拉、分帳、清單會在下一版加入。</div>
   <p class="err"></p>
   <div class="spacer"></div>
-  ${!t.completed_at && (role === 'owner' || role === 'crew') ? '<button class="btn" id="doneBtn">完成旅行，投入存錢筒</button>' : ''}
+  ${!t.star ? `<a class="btn" href="${paintUrl(t)}">完成旅行，畫一顆星星</a>` : ''}
   ${role === 'owner' ? '<button class="btn sec danger" id="delBtn">刪除航程</button>' : '<button class="btn sec danger" id="leaveBtn">退出航程</button>'}
 </section>`;
 };
@@ -555,11 +566,6 @@ screens.trip.mount = ({ id }) => {
     if (error) throw error;
     await loadTrips(); go('trip', { id });
   }));
-  $('#doneBtn') && twoStep($('#doneBtn'), '再按一次：機票會投進存錢筒', async () => {
-    const { error } = await sb.from('trips').update({ completed_at: new Date().toISOString() }).eq('id', id);
-    if (error) throw error;
-    await loadTrips(); toast('任務完成！星星已收進玻璃瓶'); go('bank');
-  });
   $('#delBtn') && twoStep($('#delBtn'), '再按一次：所有人的資料都會刪除', async () => {
     const { error } = await sb.from('trips').delete().eq('id', id);
     if (error) throw error;
@@ -699,17 +705,18 @@ screens.welcome = ({ id }) => {
 screens.welcome.mount = ({ id }) => { $('#goBtn').onclick = () => go('trip', { id }); };
 
 screens.bank = () => {
-  const done = state.trips.filter(t => t.completed_at).sort((a, b) => b.completed_at.localeCompare(a.completed_at));
+  const done = starredTrips();
   return `
 <section class="screen">
   <p class="eyebrow" style="color:var(--purple)">TICKET BANK</p>
   <h1>機票存錢筒</h1>
   ${jarHtml(done)}
   ${done.length && tiltNeedsPermission && !store.get('st.tilt') && !reduceMotion ? '<button class="btn sec small" id="tiltBtn">開啟傾斜效果：搖搖手機，星星會滑動</button>' : ''}
-  ${done.length ? `<div class="grid2">${done.map((t, k) => `<button class="mini" data-trip="${t.id}" style="${k === 0 ? 'border-color:var(--gold)' : ''}">
-      <div class="r">${esc(t.from_code)} → ${esc(t.to_code)}</div><div class="n">${esc(t.name)}</div>
-      <div class="d">${fmtDate(t.completed_at.slice(0, 10)).slice(0, 7)}・${t.trip_members.length} 位船員</div></button>`).join('')}</div>`
-      : '<div class="empty">還沒有完成的旅程<br>旅行結束後，在航程頁按「完成旅行」<br>機票會變成星星，收進玻璃瓶裡</div>'}
+  ${done.length ? `<div class="grid2">${done.map((t, k) => `<button class="mini" data-trip="${t.id}" style="${k === 0 ? 'border-color:var(--gold)' : ''};display:flex;gap:8px;align-items:center">
+      <img src="${esc(t.star.thumb)}" alt="" width="44" height="44" style="width:44px;height:44px;flex-shrink:0">
+      <span style="min-width:0"><div class="r" style="font-size:15px">${esc(t.from_code)} → ${esc(t.to_code)}</div><div class="n">${esc(t.name)}</div>
+      <div class="d">${fmtDate(t.star.created_at.slice(0, 10)).slice(0, 7)}・${t.trip_members.length} 位船員</div></span></button>`).join('')}</div>`
+      : '<div class="empty">還沒有完成的旅程<br>旅行結束後，在航程頁按「完成旅行」<br>幫這趟旅程畫一顆星星，收進玻璃瓶裡</div>'}
 </section>`;
 };
 
@@ -835,6 +842,14 @@ async function afterLogin() {
   try { await loadTrips(); } catch (e) { toast(errText(e)); }
   const pending = session.get('st.pendingJoin');
   if (pending) { session.del('st.pendingJoin'); return go('join', { code: pending }); }
+  // 從塗色頁回來：剛畫好的星星掉進瓶子；或是直接打開某趟航程
+  const back = session.get('st.return');
+  if (back) {
+    session.del('st.return');
+    const [kind, id] = back.split(':');
+    if (kind === 'star' && tripById(id)) { state.dropId = id; toast('任務完成！星星已收進玻璃瓶'); go('bank'); setTimeout(() => { state.dropId = null; }, 1500); return; }
+    if (kind === 'open' && tripById(id)) return go('trip', { id });
+  }
   go('home');
 }
 
@@ -854,7 +869,9 @@ else if (store.get('st.tilt')) document.addEventListener('click', () => enableTi
   const url = new URL(location.href);
   const j = url.searchParams.get('join');
   if (j && /^\d{6}$/.test(j)) session.set('st.pendingJoin', j);
-  if (j) { url.searchParams.delete('join'); history.replaceState(null, '', url.pathname + url.search + url.hash); }
+  const st = url.searchParams.get('star'), op = url.searchParams.get('open');
+  if (st) session.set('st.return', 'star:' + st); else if (op) session.set('st.return', 'open:' + op);
+  if (j || st || op) { ['join', 'star', 'open'].forEach(k => url.searchParams.delete(k)); history.replaceState(null, '', url.pathname + url.search + url.hash); }
   go('loading');
   try {
     const { data } = await sb.auth.getSession();

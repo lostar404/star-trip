@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0B1026">
 <title>星星塗色（試畫）</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&family=Space+Grotesk:wght@500;700&display=swap">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=12">
 <style>
   html,body{overflow:hidden;height:100%}
   #stage{position:fixed;left:0;top:0;width:100%;touch-action:none;display:block}
@@ -62,7 +62,7 @@
     <button id="undo" aria-label="復原"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/></svg></button>
     <button id="clear" aria-label="全部清除">清除</button>
   </div>
-  <button class="btn" id="save">完成，投入存錢筒</button>
+  <button class="btn" id="save">完成，收進玻璃瓶</button>
 </div>
 <div class="sheet" id="wheelSheet" hidden>
   <div class="sheet-box" role="dialog" aria-label="色環選色">
@@ -77,6 +77,7 @@
 
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import { sb } from './config.js?v=12';
 
 // 行程選的顏色：網址帶 ?color=7FE0C4 這種格式（正式版由 App 自動帶入），沒有就用預設的黃色
 const qColor = (new URLSearchParams(location.search).get('color') || '').replace('#', '');
@@ -388,15 +389,65 @@ const end = e => {
 };
 canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
 
-// ---------- 儲存（試畫版：先存一張預覽圖，之後接上投入黑洞） ----------
-document.getElementById('save').onclick = () => {
+// ---------- 跟 App 連在一起：載入航程、讀回之前畫的、儲存後投入玻璃瓶 ----------
+const tripId = new URLSearchParams(location.search).get('trip');
+let uid = null;
+const toastMsg = (m, ms = 2500) => { const t = document.getElementById('toast'); t.textContent = m; t.hidden = false; clearTimeout(toastMsg.tm); toastMsg.tm = setTimeout(() => t.hidden = true, ms); };
+if (tripId) {
+  document.querySelector('.top a').href = './?open=' + encodeURIComponent(tripId);
+  (async () => {
+    const { data } = await sb.auth.getSession();
+    if (!data.session) { location.href = './'; return; }
+    uid = data.session.user.id;
+    const { data: trip } = await sb.from('trips').select('name').eq('id', tripId).maybeSingle();
+    if (trip) document.querySelector('.top b').textContent = `幫「${trip.name}」的星星上色`;
+    // 之前畫過的話，把正面、背面讀回來繼續畫
+    for (const [k, f] of [['front', faces[0]], ['back', faces[1]]]) {
+      const { data: blob } = await sb.storage.from('stars').download(`${uid}/${tripId}/${k}.png`);
+      if (!blob) continue;
+      const bmp = await createImageBitmap(blob);
+      f.userData.g.drawImage(bmp, 0, 0, TEX, TEX); refresh(f);
+    }
+  })();
+}
+const toBlob = cv => new Promise(r => cv.toBlob(r, 'image/png'));
+// 存錢筒用的小縮圖：從正面拍一張，不含背後光暈
+function makeThumb() {
+  const keepY = star.rotation.y, keepZ = camera.position.z;
+  star.rotation.y = 0; camera.position.z = baseZ; halo.visible = false;
   renderer.render(scene, camera);
-  canvas.toBlob(async blob => {
-    const file = new File([blob], 'my-star.png', { type: 'image/png' });
+  const W = canvas.width, H = canvas.height, vis = 2 * baseZ * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const S = Math.min(W, H, (2.5 / vis) * H), out = document.createElement('canvas');
+  out.width = out.height = 120;
+  out.getContext('2d').drawImage(canvas, (W - S) / 2, (H - S) / 2, S, S, 0, 0, 120, 120);
+  star.rotation.y = keepY; camera.position.z = keepZ; halo.visible = true;
+  return out.toDataURL('image/png');
+}
+const saveBtn = document.getElementById('save');
+saveBtn.onclick = async () => {
+  if (!tripId) {   // 沒有帶航程（單獨試畫）：存成圖片
+    renderer.render(scene, camera);
+    const blob = await toBlob(canvas), file = new File([blob], 'my-star.png', { type: 'image/png' });
     if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: '我的星星' }); return; } catch { } }
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'my-star.png'; a.click();
-  });
-  const t = document.getElementById('toast'); t.textContent = '試畫版：已存成圖片，正式版會投入黑洞'; t.hidden = false; setTimeout(() => t.hidden = true, 2500);
+    return;
+  }
+  if (!uid) return toastMsg('還在連線中，請稍等一下再按');
+  saveBtn.disabled = true; saveBtn.textContent = '星星收進玻璃瓶中…';
+  try {
+    const thumb = makeThumb();
+    for (const [k, f] of [['front', faces[0]], ['back', faces[1]]]) {
+      const { error } = await sb.storage.from('stars').upload(`${uid}/${tripId}/${k}.png`, await toBlob(f.userData.cv), { upsert: true, contentType: 'image/png' });
+      if (error) throw error;
+    }
+    const { error } = await sb.from('stars').upsert({ trip_id: tripId, user_id: uid, thumb, updated_at: new Date().toISOString() });
+    if (error) throw error;
+    location.href = './?star=' + encodeURIComponent(tripId);
+  } catch (e) {
+    console.error(e);
+    toastMsg('儲存失敗：' + (/fetch|network/i.test(e.message) ? '訊號中斷，請再試一次' : e.message), 4000);
+    saveBtn.disabled = false; saveBtn.textContent = '完成，收進玻璃瓶';
+  }
 };
 </script>
 </body>
