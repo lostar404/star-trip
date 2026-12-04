@@ -283,7 +283,7 @@ function getDab(c) {
   if (key === dabKey) return dab;
   const R = size * TEX / 2, D = Math.ceil(R * 2) + 2;
   dab = document.createElement('canvas'); dab.width = dab.height = D;
-  const dg = dab.getContext('2d'), rgb = new THREE.Color(c), col = a => `rgba(${rgb.r * 255 | 0},${rgb.g * 255 | 0},${rgb.b * 255 | 0},${a})`;
+  const dg = dab.getContext('2d'), n = parseInt(c.slice(1, 7), 16), col = a => `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
   const gr = dg.createRadialGradient(D / 2, D / 2, 0, D / 2, D / 2, R);
   gr.addColorStop(0, col(1)); gr.addColorStop(Math.max(0, 1 - soft), col(1)); gr.addColorStop(1, col(0));
   dg.fillStyle = gr; dg.beginPath(); dg.arc(D / 2, D / 2, R, 0, Math.PI * 2); dg.fill();
