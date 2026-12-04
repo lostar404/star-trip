@@ -91,8 +91,9 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 50);
 camera.position.set(0, 0, 4.2);
-scene.add(new THREE.AmbientLight(0xffffff, 1.1));
-const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(2, 3, 4); scene.add(key);
+// 新版 Three.js 的光照是物理單位：正面亮度約等於（環境光＋主光×夾角）÷π，調到約 1，塗的顏色才不會變暗
+scene.add(new THREE.AmbientLight(0xffffff, 2.2));
+const key = new THREE.DirectionalLight(0xffffff, 1.5); key.position.set(2, 3, 4); scene.add(key);
 const rim = new THREE.DirectionalLight(0x9D8CFF, 1.2); rim.position.set(-3, -1, -3); scene.add(rim);
 
 // ---------- 硬糖果星星 ----------
