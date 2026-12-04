@@ -174,8 +174,9 @@ let flipTo = 0, flipFrom = 0, flipStart = 0;
 // ---------- 工具 ----------
 let color = COLORS[0], size = 0.06, eraser = false, back = false;
 const pal = document.getElementById('pal');
-pal.innerHTML = COLORS.map((c, k) => `<button data-c="${c}" style="background:${c}" aria-label="顏色 ${k + 1}" aria-pressed="${k === 0}"></button>`).join('')
-  + '<button class="wheel-btn" id="wheelBtn" aria-label="用色環選顏色"></button>';
+// 色環按鈕放在最前面，不會被擠到畫面外
+pal.innerHTML = '<button class="wheel-btn" id="wheelBtn" aria-label="用色環選顏色"></button>'
+  + COLORS.map((c, k) => `<button data-c="${c}" style="background:${c}" aria-label="顏色 ${k + 1}" aria-pressed="${k === 0}"></button>`).join('');
 const pickColor = c => { color = c; eraser = false; setPressed(); };
 pal.querySelectorAll('button[data-c]').forEach(b => b.onclick = () => { pickColor(b.dataset.c); pal.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); });
 // ---------- 色環 ----------
