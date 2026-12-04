@@ -325,6 +325,7 @@ screens.home = () => {
 <section class="screen">
   <div class="planet" aria-hidden="true"></div>
   <div class="row" style="justify-content:flex-end;margin-bottom:-6px">
+    <button class="icon-btn" id="joinBtn" aria-label="登艦（輸入邀請碼）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><rect x="8" y="8" width="3" height="3" rx=".5"/><rect x="13" y="8" width="3" height="3" rx=".5"/><rect x="8" y="13" width="3" height="3" rx=".5"/><path d="M13 13h3v3"/></svg></button>
     <button class="icon-btn" id="bellBtn" aria-label="通知${unread ? `，${unread} 則未讀` : ''}" style="position:relative">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0112 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 004 0"/></svg>
       ${unread ? `<span class="nav-badge" style="background:var(--coral);top:-4px;right:-4px">${unread}</span>` : ''}
@@ -336,7 +337,7 @@ screens.home = () => {
     <button class="btn" id="newBtn" style="width:auto;height:46px;padding:0 16px;font-size:16px;border-radius:16px">＋ 新航程</button>
   </div>
   <span class="sub">待發射・${active.length} 張登機證</span>
-  ${active.length ? active.map(ticketHtml).join('') : `<div class="empty">還沒有任何航程<br>按「＋ 新航程」建立第一張機票，<br>或點右下角的登艦，輸入朋友給的邀請碼</div>`}
+  ${active.length ? active.map(ticketHtml).join('') : `<div class="empty">還沒有任何航程<br>按「＋ 新航程」建立第一張機票，<br>或點右上角的掃碼圖示，輸入朋友給的邀請碼</div>`}
   <button class="card" id="bankBtn" style="text-align:left;color:var(--text);cursor:pointer;margin-top:6px">${holeHtml(done, .7)}</button>
 </section>`;
 };
@@ -344,6 +345,7 @@ screens.home.mount = () => {
   $('#meBtn').onclick = () => go('profile');
   $('#newBtn').onclick = () => go('newTrip');
   $('#bellBtn').onclick = () => go('notices');
+  $('#joinBtn').onclick = () => go('join');
   $('#bankBtn').onclick = () => go('bank');
 };
 
