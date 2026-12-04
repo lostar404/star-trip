@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B1026">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Star Trip</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" aria-live="polite"></div>
+<nav id="nav" class="nav" aria-label="主選單" hidden>
+  <button class="nav-btn" data-go="bank" aria-label="機票存錢筒">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5h18v3a1.8 1.8 0 000 3.6v3H3v-3a1.8 1.8 0 000-3.6z"/><path d="M15 7.5v9.6" stroke-dasharray="1.6 1.6"/><path d="M7 11h5M7 14h3"/></svg>
+    <span class="nav-badge" id="bankBadge" hidden></span>
+  </button>
+  <button class="nav-rocket" data-go="home" aria-label="回首頁"><img src="rocket.png" alt="" id="navRocket"></button>
+  <button class="nav-btn" data-go="profile" aria-label="個人檔案"><span class="avatar sm" id="navAvatar"></span></button>
+</nav>
+<img src="rocket.png" alt="" class="fly-rocket" id="flyRocket" aria-hidden="true">
+<div class="slice" id="slice" aria-hidden="true"></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
