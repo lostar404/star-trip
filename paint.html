@@ -21,8 +21,12 @@
   .tb{display:flex;gap:8px;align-items:center}
   .tb button{height:44px;min-width:44px;padding:0 12px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--text);font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px}
   .tb button[aria-pressed="true"]{background:var(--text);color:var(--ink);font-weight:700}
-  .sizes{display:flex;gap:6px}
-  .sizes button span{display:block;border-radius:50%;background:currentColor}
+  .sliders{display:flex;gap:16px}
+  .sl{flex:1;min-width:0;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--sub2)}
+  .sl input{flex:1;min-width:0;accent-color:var(--gold);height:28px}
+  .sl .dot{width:24px;height:24px;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+  .sl .dot span{display:block;border-radius:50%}
+  .sl .val{width:36px;text-align:right;font-family:'Space Grotesk',sans-serif}
   .wheel-btn{width:38px;height:38px;border-radius:50%;flex-shrink:0;border:2px solid var(--line);cursor:pointer;background:conic-gradient(red,#ff0,lime,cyan,blue,#f0f,red)}
   .sheet{position:fixed;inset:0;z-index:5;background:rgba(5,8,20,.6);display:flex;align-items:flex-end}
   .sheet-box{width:100%;background:var(--card);border-top:1px solid var(--line);border-radius:22px 22px 0 0;padding:18px 20px calc(20px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:14px;align-items:center}
@@ -42,14 +46,13 @@
 <p class="hint" id="hint">一指塗色・按「翻面」畫背面・兩指縮放</p>
 <div class="tools">
   <div class="pal" id="pal" role="group" aria-label="顏色"></div>
+  <div class="sliders">
+    <label class="sl" style="margin:0"><span class="dot" aria-hidden="true"><span id="sizeDot"></span></span><input type="range" id="sizeRange" min="1" max="20" value="6" aria-label="筆刷粗細"></label>
+    <label class="sl" style="margin:0">透明<input type="range" id="alphaRange" min="10" max="100" value="100" aria-label="筆刷透明度"><span class="val" id="alphaVal">100%</span></label>
+  </div>
   <div class="tb">
     <button id="flipBtn" aria-label="翻面">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg><span id="sideLabel">正面</span></button>
-    <div class="sizes" role="group" aria-label="筆刷大小">
-      <button data-size="0.03" aria-label="細"><span style="width:6px;height:6px"></span></button>
-      <button data-size="0.06" aria-label="中" aria-pressed="true"><span style="width:11px;height:11px"></span></button>
-      <button data-size="0.12" aria-label="粗"><span style="width:17px;height:17px"></span></button>
-    </div>
     <button id="eraser" aria-pressed="false" aria-label="橡皮擦">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M16 3l5 5-11 11H5v-5z"/><path d="M4 21h16"/></svg></button>
     <span class="spacer"></span>
@@ -172,7 +175,7 @@ let flipTo = 0, flipFrom = 0, flipStart = 0;
 })(0);
 
 // ---------- 工具 ----------
-let color = COLORS[0], size = 0.06, eraser = false, back = false;
+let color = COLORS[0], size = 0.06, alpha = 1, eraser = false, back = false;
 const pal = document.getElementById('pal');
 // 色環按鈕放在最前面，不會被擠到畫面外
 pal.innerHTML = '<button class="wheel-btn" id="wheelBtn" aria-label="用色環選顏色"></button>'
@@ -222,9 +225,19 @@ document.getElementById('wheelOk').onclick = () => {
   pal.querySelectorAll('button[data-c]').forEach(x => x.setAttribute('aria-pressed', false));
   document.getElementById('wheelBtn').setAttribute('aria-pressed', true);
 };
-document.querySelectorAll('.sizes button').forEach(b => b.onclick = () => { size = +b.dataset.size; document.querySelectorAll('.sizes button').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+// 粗細與透明度拉桿；左邊的圓點用目前的顏色、粗細和透明度即時預覽
+const sizeRange = document.getElementById('sizeRange'), alphaRange = document.getElementById('alphaRange');
+function updateBrushPreview() {
+  size = sizeRange.value / 100; alpha = alphaRange.value / 100;
+  const d = Math.max(3, Math.round(size * 110)), dotEl = document.getElementById('sizeDot');
+  dotEl.style.width = dotEl.style.height = Math.min(24, d) + 'px';
+  dotEl.style.background = eraser ? '#' + BASE.getHexString() : color; dotEl.style.opacity = alpha;
+  document.getElementById('alphaVal').textContent = alphaRange.value + '%';
+}
+sizeRange.oninput = alphaRange.oninput = updateBrushPreview;
+updateBrushPreview();
 const eraserBtn = document.getElementById('eraser');
-function setPressed() { eraserBtn.setAttribute('aria-pressed', eraser); }
+function setPressed() { eraserBtn.setAttribute('aria-pressed', eraser); updateBrushPreview(); }
 eraserBtn.onclick = () => { eraser = !eraser; setPressed(); };
 document.getElementById('flipBtn').onclick = () => {
   back = !back;
@@ -248,15 +261,31 @@ function hitAt(x, y) {
   const hit = ray.intersectObjects(star.children)[0];
   return hit && faces.includes(hit.object) ? { face: hit.object, x: hit.uv.x * TEX, y: (1 - hit.uv.y) * TEX } : null;
 }
+// 半透明筆刷：一筆先畫在獨立的圖層上，再用透明度蓋到原本的畫面，同一筆來回塗不會越疊越深
+faces.forEach(f => {
+  const mk = () => { const c = document.createElement('canvas'); c.width = c.height = TEX; return c; };
+  f.userData.base = mk(); f.userData.layer = mk();
+});
+function beginStroke() {
+  faces.forEach(f => {
+    const u = f.userData;
+    u.base.getContext('2d').drawImage(u.cv, 0, 0);
+    u.layer.getContext('2d').clearRect(0, 0, TEX, TEX);
+  });
+}
 let last = null;
 function paintTo(p) {
-  const g = p.face.userData.g;
-  g.strokeStyle = g.fillStyle = eraser ? '#' + BASE.getHexString() : color;
-  g.lineWidth = size * TEX; g.lineCap = g.lineJoin = 'round';
-  g.beginPath();
-  if (last && last.face === p.face) { g.moveTo(last.x, last.y); g.lineTo(p.x, p.y); g.stroke(); }
-  else { g.arc(p.x, p.y, size * TEX / 2, 0, Math.PI * 2); g.fill(); }
-  last = p; refresh(p.face);
+  const u = p.face.userData, lg = u.layer.getContext('2d');
+  lg.strokeStyle = lg.fillStyle = eraser ? '#' + BASE.getHexString() : color;
+  lg.lineWidth = size * TEX; lg.lineCap = lg.lineJoin = 'round';
+  lg.beginPath();
+  if (last && last.face === p.face) { lg.moveTo(last.x, last.y); lg.lineTo(p.x, p.y); lg.stroke(); }
+  else { lg.arc(p.x, p.y, size * TEX / 2, 0, Math.PI * 2); lg.fill(); }
+  last = p;
+  // 合成：原本的畫面＋這一筆（套用透明度）
+  u.g.globalAlpha = 1; u.g.drawImage(u.base, 0, 0);
+  u.g.globalAlpha = alpha; u.g.drawImage(u.layer, 0, 0); u.g.globalAlpha = 1;
+  refresh(p.face);
 }
 
 // ---------- 手勢：一指塗色、兩指旋轉縮放 ----------
@@ -272,7 +301,7 @@ function startPainting() {
   if (!pending) return;
   clearTimeout(pending.timer);
   const q = pending.queue; pending = null;
-  snapshot(faces); painting = true; last = null;
+  snapshot(faces); beginStroke(); painting = true; last = null;
   q.forEach(p => p ? paintTo(p) : (last = null));
 }
 function cancelPending() { if (pending) { clearTimeout(pending.timer); pending = null; } }
