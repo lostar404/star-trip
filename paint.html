@@ -350,30 +350,19 @@ let painting = false, pinch0 = 0, camZ0 = 4.2;
 // 擋掉 iPhone Safari 內建的雙指縮放頁面，不然它會取消觸控事件，雙指旋轉就會中斷
 ['touchstart', 'touchmove'].forEach(t => canvas.addEventListener(t, e => e.preventDefault(), { passive: false }));
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
-// 單指碰到星星時先等一下：這段時間內第二根手指到了，就當成旋轉縮放，完全不塗色
-const PAINT_DELAY = 80;
-let pending = null;   // { timer, queue: [塗色點...] }
-function startPainting() {
-  if (!pending) return;
-  clearTimeout(pending.timer);
-  const q = pending.queue, fill = pending.bucket; pending = null;
-  if (fill) { snapshot(faces); floodFill(q[0].face, q[0].x, q[0].y); return; }   // 油漆桶：等待結束確定是單指才填色
-  snapshot(faces); beginStroke(); painting = true; last = null;
-  q.forEach(p => p ? paintTo(p) : (last = null));
-}
-function cancelPending() { if (pending) { clearTimeout(pending.timer); pending = null; } }
+// 手指一碰到星星就立刻塗色（沒有延遲）；如果接著多一根手指，就撤銷這一筆，改成縮放
+let touched = false;   // 這次觸碰是否已經塗過色或填過色
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   document.getElementById('hint').style.opacity = '0';
   if (pts.size === 1) {
     const p = flipStart ? null : hitAt(e.clientX, e.clientY);   // 翻面動畫進行中不塗色
-    if (p) pending = { queue: [p], bucket, timer: setTimeout(startPainting, PAINT_DELAY) };
+    if (p && bucket) { snapshot(faces); floodFill(p.face, p.x, p.y); touched = true; }
+    else if (p) { snapshot(faces); beginStroke(); painting = true; last = null; paintTo(p); touched = true; }
   }
   if (pts.size === 2) {
-    cancelPending();
-    // 已經開始畫了才多一根手指：撤銷這一筆
-    if (painting) { const h = history.pop(); if (h) h.forEach(({ f, d }) => { f.userData.g.putImageData(d, 0, 0); refresh(f); }); }
+    if (touched) { const h = history.pop(); if (h) h.forEach(({ f, d }) => { f.userData.g.putImageData(d, 0, 0); refresh(f); }); touched = false; }
     painting = false; last = null;
     const [a, b] = [...pts.values()];
     pinch0 = Math.hypot(a.x - b.x, a.y - b.y); camZ0 = camera.position.z;
@@ -382,7 +371,6 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   if (!pts.has(e.pointerId)) return;
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (pending && pts.size === 1) { pending.queue.push(hitAt(e.clientX, e.clientY)); return; }
   if (painting && pts.size === 1) {
     const p = hitAt(e.clientX, e.clientY);
     if (p) paintTo(p); else last = null;
@@ -394,11 +382,9 @@ canvas.addEventListener('pointermove', e => {
     camera.position.z = Math.max(baseZ * 0.55, Math.min(baseZ * 1.4, camZ0 * pinch0 / d));
   }
 });
-// 很快點一下就放開：等待還沒結束也要畫上那一點
 const end = e => {
-  if (pending && pts.size === 1) startPainting();
   pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0;
-  if (!pts.size) { painting = false; last = null; }
+  if (!pts.size) { painting = false; touched = false; last = null; }
 };
 canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
 
