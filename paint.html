@@ -32,7 +32,7 @@
   <a class="icon-btn" href="./" aria-label="返回"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></a>
   <div class="grow"><p class="eyebrow">PAINT YOUR STAR</p><b>幫這趟旅程的星星上色</b></div>
 </div>
-<p class="hint" id="hint">一指塗色・兩指旋轉和縮放</p>
+<p class="hint" id="hint">一指塗色・拖動星星外面或兩指旋轉</p>
 <div class="tools">
   <div class="pal" id="pal" role="group" aria-label="顏色"></div>
   <div class="tb">
@@ -142,7 +142,7 @@ document.querySelectorAll('.sizes button').forEach(b => b.onclick = () => { size
 const eraserBtn = document.getElementById('eraser'), modeBtn = document.getElementById('modeBtn');
 function setPressed() { eraserBtn.setAttribute('aria-pressed', eraser); modeBtn.setAttribute('aria-pressed', rotateMode); }
 eraserBtn.onclick = () => { eraser = !eraser; setPressed(); };
-modeBtn.onclick = () => { rotateMode = !rotateMode; setPressed(); document.getElementById('hint').textContent = rotateMode ? '旋轉模式：一指轉動星星' : '一指塗色・兩指旋轉和縮放'; };
+modeBtn.onclick = () => { rotateMode = !rotateMode; setPressed(); document.getElementById('hint').textContent = rotateMode ? '旋轉模式：一指轉動星星' : '一指塗色・拖動星星外面或兩指旋轉'; };
 
 // 復原：每一筆畫之前存一份被畫的那一面
 const history = [];
@@ -173,14 +173,18 @@ function paintTo(p) {
 
 // ---------- 手勢：一指塗色、兩指旋轉縮放 ----------
 const pts = new Map();
-let painting = false, prev = null, pinch0 = 0, camZ0 = 4.2;
+let painting = false, spinning = false, prev = null, pinch0 = 0, camZ0 = 4.2;
+// 擋掉 iPhone Safari 內建的雙指縮放頁面，不然它會取消觸控事件，雙指旋轉就會中斷
+['touchstart', 'touchmove'].forEach(t => canvas.addEventListener(t, e => e.preventDefault(), { passive: false }));
+['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   document.getElementById('hint').style.opacity = '0';
-  if (pts.size === 1 && !rotateMode) {
-    const p = hitAt(e.clientX, e.clientY);
+  if (pts.size === 1) {
+    const p = rotateMode ? null : hitAt(e.clientX, e.clientY);
     if (p) { snapshot(faces); painting = true; last = null; paintTo(p); }
+    else spinning = true;   // 旋轉模式，或手指落在星星外面：一指拖動就是旋轉
   }
   if (pts.size === 2) {
     painting = false; last = null;
@@ -197,7 +201,7 @@ canvas.addEventListener('pointermove', e => {
     if (p) paintTo(p); else last = null;
     return;
   }
-  if (pts.size === 2 || (rotateMode && pts.size === 1)) {
+  if (pts.size === 2 || (spinning && pts.size === 1)) {
     const c = center();
     star.rotation.y += (c.x - prev.x) * 0.01;
     star.rotation.x = Math.max(-1.4, Math.min(1.4, star.rotation.x + (c.y - prev.y) * 0.01));
@@ -209,7 +213,7 @@ canvas.addEventListener('pointermove', e => {
     }
   }
 });
-const end = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; if (!pts.size) { painting = false; last = null; } prev = center(); };
+const end = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; if (!pts.size) { painting = false; spinning = false; last = null; } prev = center(); };
 canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
 function center() { const a = [...pts.values()]; if (!a.length) return null; return { x: a.reduce((s, p) => s + p.x, 0) / a.length, y: a.reduce((s, p) => s + p.y, 0) / a.length }; }
 
