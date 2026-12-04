@@ -11,11 +11,11 @@ const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const DOMAINS = ['star-trip.invalid', 'star-trip.example.com'];
 const TRIP_COLORS = ['#FFC861', '#7FE0C4', '#FF9E7A', '#B9AEFF', '#8EC5FF'];
 const AVATAR_COLORS = ['#FF9E7A', '#7FE0C4', '#B9AEFF', '#8EC5FF', '#FFC861', '#F5A3C7'];
-const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading', 'profile', 'notices']);
+const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading', 'profile', 'notices', 'scan']);
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
-const state = { user: null, profile: null, trips: [], screen: null };
+const state = { user: null, profile: null, trips: [], screen: null, cleanup: null };
 
 // ===== 小工具 =====
 // 給使用者看的提示（直接顯示訊息內容）
@@ -345,7 +345,7 @@ screens.home.mount = () => {
   $('#meBtn').onclick = () => go('profile');
   $('#newBtn').onclick = () => go('newTrip');
   $('#bellBtn').onclick = () => go('notices');
-  $('#joinBtn').onclick = () => go('join');
+  $('#joinBtn').onclick = () => go('scan');
   $('#bankBtn').onclick = () => go('bank');
 };
 
@@ -431,6 +431,10 @@ screens.invite = ({ id }, inv) => {
   <div class="card gold">
     <div class="row" style="justify-content:space-between"><span class="mono" style="font-size:18px;font-weight:700">${esc(t.from_code)} → ${esc(t.to_code)}</span><span class="sub">${esc(t.name)}</span></div>
     <div class="digits" style="margin-top:14px" aria-label="邀請碼 ${inv.code}">${[...inv.code].map(c => `<span>${c}</span>`).join('')}</div>
+    <div class="row" style="margin-top:14px;align-items:center">
+      <div id="qr" role="img" aria-label="邀請連結 QR code" style="width:96px;height:96px;border-radius:12px;background:#fff;padding:6px;flex-shrink:0"></div>
+      <span class="sub">朋友用手機相機掃這個 QR code，就能直接打開邀請連結登艦</span>
+    </div>
     <div style="margin-top:14px;padding-top:12px;border-top:1.5px dashed var(--line);font-size:13px;color:${expired ? 'var(--coral)' : 'var(--sub2)'}">
       ${expired ? '已過期，請重新產生' : `有效期限：${new Date(inv.expires_at).toLocaleDateString('zh-TW')}`}・目前 ${n} 人・上限 ${inv.max_members ? inv.max_members + ' 人' : '不限'}
     </div>
@@ -452,6 +456,10 @@ screens.invite.load = async ({ id }) => {
 screens.invite.mount = ({ id }, inv) => {
   const link = `${location.origin}${location.pathname}?join=${inv.code}`;
   const text = `一起登艦吧！「${tripById(id).name}」的邀請碼：${inv.code}`;
+  import('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm').then(m => {
+    const qr = m.default(0, 'M'); qr.addData(link); qr.make();
+    const box = $('#qr'); if (box) { box.innerHTML = qr.createSvgTag(3, 0); const svg = box.querySelector('svg'); svg.setAttribute('width', '100%'); svg.setAttribute('height', '100%'); }
+  }).catch(() => { const box = $('#qr'); if (box) box.outerHTML = ''; });
   $('#cpLink').onclick = () => copyText(`${text}\n${link}`, '邀請連結已複製');
   $('#share').onclick = async () => {
     if (navigator.share) { try { await navigator.share({ title: 'Star Trip 登艦邀請', text, url: link }); } catch { } }
@@ -540,11 +548,13 @@ screens.join = ({ code = '' }) => `
   <input id="code" class="input code" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="one-time-code" value="${esc(code)}" aria-label="邀請碼">
   <p class="err"></p>
   <div id="preview"></div>
+  <button class="btn sec" id="scanBtn">改用相機掃描 QR code</button>
   <div class="spacer"></div>
   <button class="btn" id="goBtn">下一步</button>
 </section>`;
 screens.join.mount = ({ code = '' }) => {
   const inp = $('#code'), btn = $('#goBtn'), box = $('#preview');
+  $('#scanBtn').onclick = () => go('scan');
   let found = null;
   const check = () => busy(btn, async () => {
     found = null; box.innerHTML = ''; btn.textContent = '下一步';
@@ -571,6 +581,73 @@ screens.join.mount = ({ code = '' }) => {
     });
   };
   if (code.length === 6) check();
+};
+
+// ===== 掃描 QR code =====
+// 從掃到的內容取出 6 位數字邀請碼（邀請連結或純數字都可以）
+function codeFromScan(text) {
+  const t = String(text).trim();
+  if (/^\d{6}$/.test(t)) return t;
+  try { const c = new URL(t).searchParams.get('join'); if (c && /^\d{6}$/.test(c)) return c; } catch { }
+  return null;
+}
+screens.scan = () => `
+<section class="scan">
+  <video id="cam" playsinline muted autoplay aria-label="相機畫面"></video>
+  <div class="scan-frame" aria-hidden="true"></div>
+  <div class="scan-top">${backBtn('home')}<span class="sub" style="color:#fff">對準邀請函上的 QR code</span></div>
+  <div class="scan-bottom">
+    <p class="err" id="scanMsg" style="text-align:center"></p>
+    <button class="btn sec" id="manual">改用手動輸入</button>
+  </div>
+</section>`;
+screens.scan.mount = () => {
+  const video = $('#cam'), msg = $('#scanMsg');
+  let stream = null, timer = null, stopped = false, decode = null;
+  const stop = () => { stopped = true; clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()); };
+  state.cleanup = stop;
+  $('#manual').onclick = () => go('join');
+  const fail = text => { msg.textContent = text; };
+  if (!navigator.mediaDevices?.getUserMedia) return fail('這個瀏覽器無法開啟相機，請改用 Safari 或 Chrome 開啟，或改用手動輸入');
+  (async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    } catch (e) {
+      return fail(e.name === 'NotAllowedError' ? '沒有相機權限，請到瀏覽器設定允許使用相機，或改用手動輸入' : '無法開啟相機，請改用手動輸入');
+    }
+    if (stopped) return stop();
+    video.srcObject = stream;
+    try { await video.play(); } catch { }
+    // 優先用瀏覽器內建辨識，沒有的話載入 jsQR
+    if ('BarcodeDetector' in window) {
+      try { const det = new BarcodeDetector({ formats: ['qr_code'] }); decode = async () => (await det.detect(video))[0]?.rawValue; } catch { }
+    }
+    if (!decode) {
+      try {
+        const jsQR = (await import('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/+esm')).default;
+        const cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true });
+        decode = async () => {
+          const w = video.videoWidth, h = video.videoHeight;
+          if (!w) return null;
+          const k = Math.min(1, 640 / w); cv.width = w * k; cv.height = h * k;
+          g.drawImage(video, 0, 0, cv.width, cv.height);
+          return jsQR(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height)?.data;
+        };
+      } catch { return fail('掃描元件載入失敗，請改用手動輸入'); }
+    }
+    const tick = async () => {
+      if (stopped) return;
+      let text = null;
+      try { text = await decode(); } catch { }
+      if (text) {
+        const code = codeFromScan(text);
+        if (code) { stop(); return go('join', { code }); }
+        fail('這不是登艦邀請碼，請掃描邀請函上的 QR code');
+      }
+      timer = setTimeout(tick, 200);
+    };
+    tick();
+  })();
 };
 
 screens.welcome = ({ id }) => {
@@ -671,6 +748,7 @@ async function go(name, params = {}, opts = {}) {
     try { extra = await sc.load(params); }
     catch (e) { console.error(e); toast(errText(e)); return; }
   }
+  if (state.cleanup) { try { state.cleanup(); } catch { } state.cleanup = null; }
   state.screen = name;
   $app.classList.toggle('no-nav', NO_NAV.has(name));
   $nav.hidden = NO_NAV.has(name);
