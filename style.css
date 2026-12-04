@@ -56,12 +56,11 @@ label{display:block;font-size:13px;color:var(--sub);margin-bottom:6px}
 .digits{display:flex;justify-content:space-between;gap:6px}
 .digits span{flex:1;height:54px;border-radius:12px;background:var(--bg);border:1px solid var(--line2);display:flex;align-items:center;justify-content:center;font-family:'Space Grotesk',sans-serif;font-size:28px;font-weight:700;color:var(--gold)}
 .star-id{font-family:'Space Grotesk',sans-serif;font-size:36px;font-weight:700;letter-spacing:5px;color:var(--gold);text-align:center;margin:8px 0}
-/* black hole */
-.hole{position:relative;height:220px}
-.hole .ring{position:absolute;left:50%;top:50%;border-radius:50%;transform:translate(-50%,-50%) rotate(-12deg)}
-.hole .core{position:absolute;left:50%;top:50%;width:70px;height:70px;margin:-35px 0 0 -35px;border-radius:50%;background:#000;box-shadow:0 0 0 3px var(--gold),0 0 30px 8px rgba(255,200,97,.55)}
-.hole .count{position:absolute;left:0;right:0;bottom:0;text-align:center;font-size:13px;color:var(--sub2)}
-.hole .count b{font-family:'Space Grotesk',sans-serif;font-size:22px;color:#fff;margin-right:4px}
+/* star jar */
+.jar{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px}
+.jar svg{display:block;overflow:visible}
+.jar .count{text-align:center;font-size:13px;color:var(--sub2)}
+.jar .count b{font-family:'Space Grotesk',sans-serif;font-size:22px;color:#fff;margin-right:4px}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .mini{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;cursor:pointer;color:var(--text);text-align:left}
 .mini .r{font-family:'Space Grotesk',sans-serif;font-size:17px;font-weight:700}

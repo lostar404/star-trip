@@ -311,10 +311,33 @@ function ticketHtml(t) {
     <span class="stub"><span class="avatars">${shown}${more}</span><span>${ms.length} 位船員</span>${st.gold ? `<b>${st.text}</b>` : `<span>${st.text}</span>`}</span>
   </button>`;
 }
-function holeHtml(n, size = 1) {
-  const rings = [[300, 120, '#9D8CFF', .3], [250, 100, '#FF9E7A', .4], [200, 80, '#FFC861', .5], [150, 60, '#FFE0A3', .65]]
-    .map(([w, h, c, o], k) => `<span class="ring" style="width:${w * size}px;height:${h * size}px;border:${3 + k}px solid ${c};opacity:${o};box-shadow:0 0 18px ${c}"></span>`).join('');
-  return `<div class="hole" style="height:${220 * size}px">${rings}<span class="core"></span><div class="count"><b>${n}</b>張機票・完成的旅程</div></div>`;
+// 星星玻璃瓶：完成的旅程變成星星，顏色就是當初選的機票顏色
+const STAR_PATH = 'M0,-10 L2.9,-3.6 9.5,-3.1 4.5,1.3 5.9,8.1 0,4.6 -5.9,8.1 -4.5,1.3 -9.5,-3.1 -2.9,-3.6 Z';
+function jarHtml(trips, size = 1) {
+  const n = trips.length, shown = trips.slice(0, 36);
+  // 星星從瓶底往上堆，每排錯開一點，看起來比較自然
+  const stars = shown.map((t, k) => {
+    const row = Math.floor(k / 6), col = k % 6;
+    const x = 52 + col * 19 + (row % 2 ? 9 : 0) + ((k * 7) % 5) - 2;
+    const y = 196 - row * 17 - ((k * 3) % 4);
+    const rot = (k * 37) % 72 - 36;
+    return `<path d="${STAR_PATH}" transform="translate(${x} ${y}) rotate(${rot}) scale(0.95)" fill="${esc(t.color)}" stroke="rgba(255,255,255,.55)" stroke-width="1" stroke-linejoin="round" filter="url(#glow)"/>`;
+  }).join('');
+  return `<div class="jar" style="height:${250 * size}px">
+    <svg viewBox="0 0 200 240" width="${200 * size}" height="${240 * size}" role="img" aria-label="星星玻璃瓶，${n} 顆星星">
+      <defs>
+        <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <linearGradient id="glass" x1="0" x2="1"><stop offset="0" stop-color="#B9AEFF" stop-opacity=".18"/><stop offset=".5" stop-color="#B9AEFF" stop-opacity=".05"/><stop offset="1" stop-color="#B9AEFF" stop-opacity=".15"/></linearGradient>
+      </defs>
+      <rect x="72" y="6" width="56" height="24" rx="6" fill="#C9A27A"/><rect x="72" y="6" width="56" height="7" rx="3" fill="#E0BE96"/>
+      <path d="M66 30 H134 V44 Q134 50 142 54 Q178 66 178 104 V198 Q178 222 154 222 H46 Q22 222 22 198 V104 Q22 66 58 54 Q66 50 66 44 Z" fill="url(#glass)" stroke="rgba(205,198,255,.65)" stroke-width="2.5"/>
+      ${stars}
+      <path d="M40 100 Q38 150 42 196" stroke="rgba(255,255,255,.35)" stroke-width="6" stroke-linecap="round" fill="none"/>
+      <path d="M56 92 Q53 110 55 128" stroke="rgba(255,255,255,.25)" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <path d="M66 30 H134" stroke="rgba(205,198,255,.65)" stroke-width="2.5"/>
+    </svg>
+    <div class="count"><b>${n}</b>顆星星・完成的旅程${n > shown.length ? `（瓶裡顯示最近 ${shown.length} 顆）` : ''}</div>
+  </div>`;
 }
 
 screens.home = () => {
@@ -338,7 +361,7 @@ screens.home = () => {
   </div>
   <span class="sub">待發射・${active.length} 張登機證</span>
   ${active.length ? active.map(ticketHtml).join('') : `<div class="empty">還沒有任何航程<br>按「＋ 新航程」建立第一張機票，<br>或點右上角的掃碼圖示，輸入朋友給的邀請碼</div>`}
-  <button class="card" id="bankBtn" style="text-align:left;color:var(--text);cursor:pointer;margin-top:6px">${holeHtml(done, .7)}</button>
+  <button class="card" id="bankBtn" style="text-align:left;color:var(--text);cursor:pointer;margin-top:6px">${jarHtml(state.trips.filter(t => t.completed_at).sort((a, b) => b.completed_at.localeCompare(a.completed_at)), .7)}</button>
 </section>`;
 };
 screens.home.mount = () => {
@@ -525,7 +548,7 @@ screens.trip.mount = ({ id }) => {
   $('#doneBtn') && twoStep($('#doneBtn'), '再按一次：機票會投進存錢筒', async () => {
     const { error } = await sb.from('trips').update({ completed_at: new Date().toISOString() }).eq('id', id);
     if (error) throw error;
-    await loadTrips(); toast('任務完成！機票已投入存錢筒'); go('bank');
+    await loadTrips(); toast('任務完成！星星已收進玻璃瓶'); go('bank');
   });
   $('#delBtn') && twoStep($('#delBtn'), '再按一次：所有人的資料都會刪除', async () => {
     const { error } = await sb.from('trips').delete().eq('id', id);
@@ -671,11 +694,11 @@ screens.bank = () => {
 <section class="screen">
   <p class="eyebrow" style="color:var(--purple)">TICKET BANK</p>
   <h1>機票存錢筒</h1>
-  ${holeHtml(done.length)}
+  ${jarHtml(done)}
   ${done.length ? `<div class="grid2">${done.map((t, k) => `<button class="mini" data-trip="${t.id}" style="${k === 0 ? 'border-color:var(--gold)' : ''}">
       <div class="r">${esc(t.from_code)} → ${esc(t.to_code)}</div><div class="n">${esc(t.name)}</div>
       <div class="d">${fmtDate(t.completed_at.slice(0, 10)).slice(0, 7)}・${t.trip_members.length} 位船員</div></button>`).join('')}</div>`
-      : '<div class="empty">還沒有完成的旅程<br>旅行結束後，在航程頁按「完成旅行」<br>機票就會被吸進這裡</div>'}
+      : '<div class="empty">還沒有完成的旅程<br>旅行結束後，在航程頁按「完成旅行」<br>機票會變成星星，收進玻璃瓶裡</div>'}
 </section>`;
 };
 
