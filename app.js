@@ -11,7 +11,7 @@ const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const DOMAINS = ['star-trip.invalid', 'star-trip.example.com'];
 const TRIP_COLORS = ['#FFC861', '#7FE0C4', '#FF9E7A', '#B9AEFF', '#8EC5FF'];
 const AVATAR_COLORS = ['#FF9E7A', '#7FE0C4', '#B9AEFF', '#8EC5FF', '#FFC861', '#F5A3C7'];
-const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading']);
+const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading', 'profile']);
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
@@ -323,7 +323,8 @@ screens.home = () => {
   return `
 <section class="screen">
   <div class="planet" aria-hidden="true"></div>
-  <div class="row" style="align-items:flex-end">
+  <div class="row">
+    <button id="meBtn" aria-label="個人檔案" style="background:none;border:none;padding:0;cursor:pointer">${avatarHtml(state.profile, 'lg')}</button>
     <div class="grow"><p class="eyebrow">MISSION CONTROL</p><h1>我的旅行</h1></div>
     <button class="btn" id="newBtn" style="width:auto;height:46px;padding:0 16px;font-size:16px;border-radius:16px">＋ 新航程</button>
   </div>
@@ -333,6 +334,7 @@ screens.home = () => {
 </section>`;
 };
 screens.home.mount = () => {
+  $('#meBtn').onclick = () => go('profile');
   $('#newBtn').onclick = () => go('newTrip');
   $('#joinBtn').onclick = () => go('join');
   $('#bankBtn').onclick = () => go('bank');
@@ -565,6 +567,7 @@ screens.profile = () => {
   const code = myStarId();
   return `
 <section class="screen">
+  <div>${backBtn('home')}</div>
   <p class="eyebrow">PROFILE</p>
   <div class="row">${avatarHtml(state.profile, 'lg')}<div class="grow"><h1 style="font-size:24px">${esc(state.profile.nickname)}</h1><span class="sub">${state.trips.length} 趟航程</span></div></div>
   <div><label for="nick">暱稱</label><div class="row"><input id="nick" class="input grow" maxlength="20" value="${esc(state.profile.nickname)}"><button class="btn sec" id="saveNick" style="width:auto;padding:0 18px">儲存</button></div></div>
@@ -641,7 +644,6 @@ async function go(name, params = {}, opts = {}) {
   });
   $app.querySelectorAll('[data-trip]').forEach(b => b.onclick = () => go('trip', { id: b.dataset.trip }));
   sc.mount?.(params, extra);
-  if (state.profile) document.getElementById('navAvatar').outerHTML = avatarHtml(state.profile, 'sm').replace('class="avatar sm"', 'class="avatar sm" id="navAvatar"');
 }
 
 async function afterLogin() {

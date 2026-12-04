@@ -39,7 +39,6 @@ label{display:block;font-size:13px;color:var(--sub);margin-bottom:6px}
 .err:empty{display:none}
 .chip{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--sub2)}
 .avatar{width:36px;height:36px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:var(--ink);border:2px solid var(--card);flex-shrink:0}
-.avatar.sm{width:38px;height:38px;border:2px solid var(--text)}
 .avatar.lg{width:56px;height:56px;font-size:22px}
 .avatars{display:flex}.avatars .avatar+.avatar{margin-left:-8px}
 /* ticket */
