@@ -793,7 +793,7 @@ function saveIdImage(code) {
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const tiltNeedsPermission = typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';
 const JAR = { cx: 100, cy: 138, hx: 74, hy: 80, r: 28 };   // 瓶身內部：x 26～174、y 58～218
-const STAR_R = 13, GRAVITY = 650;
+const STAR_R = 13, GRAVITY = 1100;
 const sim = new Map();                 // 每顆星星（依航程 id）的位置、速度、角度；切換頁面也保留
 const grav = { x: 0, y: 1 };           // 重力方向（還沒有手機角度時固定朝下）
 let tiltOn = false, physOn = false, lastT = 0;
@@ -834,7 +834,7 @@ function step(bodies, dt) {
     }
   }
   for (const b of bodies) {
-    b.vx = (b.x - b.px) / dt * 0.985; b.vy = (b.y - b.py) / dt * 0.985;
+    b.vx = (b.x - b.px) / dt * 0.998; b.vy = (b.y - b.py) / dt * 0.998;
     // 貼著瓶壁滑動時跟著滾動旋轉；在空中慢慢停止旋轉
     if (b.touch) b.w = (b.vx * -b.touch.y + b.vy * b.touch.x) / STAR_R; else b.w *= 0.98;
     b.a += b.w * dt * 57.3;
