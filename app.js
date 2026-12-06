@@ -332,9 +332,11 @@ function jarHtml(trips, size = 1) {
     const y = 192 - row * 20 - ((k * 3) % 4);
     const rot = (k * 37) % 72 - 36, c = /^#[0-9A-Fa-f]{6}$/.test(t.color) ? t.color : '#FFC861';
     const drop = t.id === state.dropId ? ' class="drop"' : '';
-    if (t.star?.thumb) return `<g class="js" data-d="${(0.6 + ((k * 13) % 9) / 10).toFixed(1)}"><g${drop}><g transform="translate(${x} ${y}) rotate(${rot})">
-      <image href="${esc(t.star.thumb)}" x="-15" y="-15" width="30" height="30"/></g></g></g>`;
-    return `<g class="js" data-d="${(0.6 + ((k * 13) % 9) / 10).toFixed(1)}"><g${drop}><g transform="translate(${x} ${y}) rotate(${rot}) scale(1.25)" filter="url(#glow)">
+    // 外層 .js 由物理模擬控制位置和角度；初始位置是整齊堆在瓶底
+    const body = `class="js" data-id="${t.id}" data-x="${x}" data-y="${y}" data-a="${rot}" transform="translate(${x} ${y}) rotate(${rot})"`;
+    if (t.star?.thumb) return `<g ${body}><g${drop}>
+      <image href="${esc(t.star.thumb)}" x="-15" y="-15" width="30" height="30"/></g></g>`;
+    return `<g ${body}><g${drop}><g transform="scale(1.25)" filter="url(#glow)">
       <path d="${STAR_PATH}" transform="translate(1.1 1.6)" fill="${darken(c, 0.62)}" stroke="${darken(c, 0.62)}" stroke-width="1.6" stroke-linejoin="round"/>
       <path d="${STAR_PATH}" fill="${c}" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>
       <path d="${STAR_PATH}" fill="url(#shine)"/>
@@ -711,7 +713,7 @@ screens.bank = () => {
   <p class="eyebrow" style="color:var(--purple)">TICKET BANK</p>
   <h1>機票存錢筒</h1>
   ${jarHtml(done)}
-  ${done.length && tiltNeedsPermission && !store.get('st.tilt') && !reduceMotion ? '<button class="btn sec small" id="tiltBtn">開啟傾斜效果：搖搖手機，星星會滑動</button>' : ''}
+  ${done.length && tiltNeedsPermission && !store.get('st.tilt') && !reduceMotion ? '<button class="btn sec small" id="tiltBtn">開啟傾斜效果：傾斜手機，星星會在瓶裡滾動</button>' : ''}
   ${done.length ? `<div class="grid2">${done.map((t, k) => `<button class="mini" data-trip="${t.id}" style="${k === 0 ? 'border-color:var(--gold)' : ''};display:flex;gap:8px;align-items:center">
       <img src="${esc(t.star.thumb)}" alt="" width="44" height="44" style="width:44px;height:44px;flex-shrink:0">
       <span style="min-width:0"><div class="r" style="font-size:15px">${esc(t.from_code)} → ${esc(t.to_code)}</div><div class="n">${esc(t.name)}</div>
@@ -786,26 +788,76 @@ function saveIdImage(code) {
   });
 }
 
-// ===== 傾斜手機：瓶子裡的星星往低的那一邊滑 =====
-const tilt = { x: 0, y: 0, tx: 0, ty: 0, on: false };
+// ===== 瓶子裡的星星：跟著手機傾斜的物理模擬 =====
+// 座標都是瓶子 SVG 的座標（寬 200、高 240）；瓶身內部用圓角矩形近似
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const tiltNeedsPermission = typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';
+const JAR = { cx: 100, cy: 138, hx: 74, hy: 80, r: 28 };   // 瓶身內部：x 26～174、y 58～218
+const STAR_R = 13, GRAVITY = 650;
+const sim = new Map();                 // 每顆星星（依航程 id）的位置、速度、角度；切換頁面也保留
+const grav = { x: 0, y: 1 };           // 重力方向（還沒有手機角度時固定朝下）
+let tiltOn = false, physOn = false, lastT = 0;
 function onOrient(e) {
-  if (e.gamma == null) return;
-  tilt.tx = Math.max(-1, Math.min(1, e.gamma / 35));                 // 左右傾斜
-  tilt.ty = Math.max(-1, Math.min(1, ((e.beta ?? 45) - 45) / 35));  // 前後傾斜（平常拿手機大約 45 度）
+  if (e.beta == null) return;
+  const b = e.beta * Math.PI / 180, g = (e.gamma || 0) * Math.PI / 180;
+  grav.x = Math.sin(g) * Math.cos(b);   // 左右傾斜：往低的一邊
+  grav.y = Math.sin(b);                 // 直立時朝下，倒過來就朝上
 }
-function tiltLoop() {
-  tilt.x += (tilt.tx - tilt.x) * 0.12; tilt.y += (tilt.ty - tilt.y) * 0.12;
-  document.querySelectorAll('.jar .js').forEach(g => {
-    const d = +g.dataset.d;
-    g.setAttribute('transform', `translate(${(tilt.x * 9 * d).toFixed(2)} ${(tilt.y * 4 * d).toFixed(2)})`);
-  });
-  requestAnimationFrame(tiltLoop);
+// 圓角矩形的距離場：內部為負值
+function jarDist(x, y) {
+  const qx = Math.abs(x - JAR.cx) - (JAR.hx - JAR.r), qy = Math.abs(y - JAR.cy) - (JAR.hy - JAR.r);
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - JAR.r;
 }
+// 先移動、再把重疊和穿出瓶壁的位置修正回來，最後用實際移動距離算出速度：堆疊時會自然靜止，不會抖動
+function step(bodies, dt) {
+  for (const b of bodies) {
+    b.px = b.x; b.py = b.y;
+    b.vx += grav.x * GRAVITY * dt; b.vy += grav.y * GRAVITY * dt;
+    b.x += b.vx * dt; b.y += b.vy * dt;
+  }
+  for (let it = 0; it < 4; it++) {
+    // 星星互相不重疊
+    for (let i = 0; i < bodies.length; i++) for (let j = i + 1; j < bodies.length; j++) {
+      const a = bodies[i], c = bodies[j], dx = c.x - a.x, dy = c.y - a.y, d = Math.hypot(dx, dy) || 0.01, min = STAR_R * 2;
+      if (d >= min) continue;
+      const nx = dx / d, ny = dy / d, push = (min - d) / 2;
+      a.x -= nx * push; a.y -= ny * push; c.x += nx * push; c.y += ny * push;
+    }
+    // 不穿出瓶壁
+    for (const b of bodies) {
+      const d = jarDist(b.x, b.y);
+      if (d <= -STAR_R) { b.touch = null; continue; }
+      const e = 0.5, nx = jarDist(b.x + e, b.y) - jarDist(b.x - e, b.y), ny = jarDist(b.x, b.y + e) - jarDist(b.x, b.y - e);
+      const len = Math.hypot(nx, ny) || 1;
+      b.touch = { x: nx / len, y: ny / len };
+      b.x -= b.touch.x * (d + STAR_R); b.y -= b.touch.y * (d + STAR_R);
+    }
+  }
+  for (const b of bodies) {
+    b.vx = (b.x - b.px) / dt * 0.985; b.vy = (b.y - b.py) / dt * 0.985;
+    // 貼著瓶壁滑動時跟著滾動旋轉；在空中慢慢停止旋轉
+    if (b.touch) b.w = (b.vx * -b.touch.y + b.vy * b.touch.x) / STAR_R; else b.w *= 0.98;
+    b.a += b.w * dt * 57.3;
+  }
+}
+function physLoop(t) {
+  const dt = Math.min(1 / 30, lastT ? (t - lastT) / 1000 : 0); lastT = t;
+  const els = document.querySelectorAll('.jar .js');
+  if (els.length && dt > 0) {
+    const bodies = [...els].map(el => {
+      let b = sim.get(el.dataset.id);
+      if (!b) { b = { x: +el.dataset.x, y: +el.dataset.y, a: +el.dataset.a, vx: 0, vy: 0, w: 0 }; sim.set(el.dataset.id, b); }
+      b.el = el; return b;
+    });
+    step(bodies, dt / 2); step(bodies, dt / 2);
+    for (const b of bodies) b.el.setAttribute('transform', `translate(${b.x.toFixed(1)} ${b.y.toFixed(1)}) rotate(${b.a.toFixed(1)})`);
+  }
+  requestAnimationFrame(physLoop);
+}
+function startPhysics() { if (physOn || reduceMotion) return; physOn = true; requestAnimationFrame(physLoop); }
 function startTilt() {
-  if (tilt.on || reduceMotion) return;
-  tilt.on = true; addEventListener('deviceorientation', onOrient); requestAnimationFrame(tiltLoop);
+  if (tiltOn || reduceMotion) return;
+  tiltOn = true; addEventListener('deviceorientation', onOrient); startPhysics();
 }
 // iPhone 要使用者按過才能取得手機角度
 async function enableTilt() {
@@ -861,7 +913,8 @@ $nav.addEventListener('click', e => {
 });
 
 // ===== 啟動 =====
-// Android 直接啟用傾斜效果；iPhone 允許過一次後，之後點一下畫面就自動啟用
+// 物理模擬一開始就跑（重力朝下，星星會自然堆在瓶底）；Android 直接接上手機角度，iPhone 允許過一次後，之後點一下畫面就自動接上
+startPhysics();
 if (!tiltNeedsPermission) startTilt();
 else if (store.get('st.tilt')) document.addEventListener('click', () => enableTilt(), { once: true });
 
