@@ -388,7 +388,6 @@ function vialsHtml(trips, { mini = false, sel = null } = {}) {
 
 screens.home = () => {
   const active = state.trips.filter(t => !t.star);
-  const done = state.trips.length - active.length;
   const unread = notices().filter(n => n.unread).length;
   return `
 <section class="screen">
@@ -407,10 +406,6 @@ screens.home = () => {
   </div>
   <span class="sub">待發射・${active.length} 張登機證</span>
   ${active.length ? active.map(ticketHtml).join('') : `<div class="empty">還沒有任何航程<br>按「＋ 新航程」建立第一張機票，<br>或點右上角的掃碼圖示，輸入朋友給的邀請碼</div>`}
-  ${done ? `<div class="card" id="bankBtn" role="button" tabindex="0" style="cursor:pointer;margin-top:6px;padding:12px 0 14px">
-    <div class="row" style="padding:0 16px;justify-content:space-between"><b>許願小瓶</b><span class="sub">${done} 瓶回憶 ›</span></div>
-    ${vialsHtml(starredTrips().slice(0, 8), { mini: true })}</div>`
-    : `<button class="card" id="bankBtn" style="text-align:left;color:var(--text);cursor:pointer;margin-top:6px"><b>許願小瓶</b><div class="sub">完成旅行、畫一顆星星，就會收進小瓶掛在這裡</div></button>`}
 </section>`;
 };
 screens.home.mount = () => {
@@ -418,7 +413,6 @@ screens.home.mount = () => {
   $('#newBtn').onclick = () => go('newTrip');
   $('#bellBtn').onclick = () => go('notices');
   $('#joinBtn').onclick = () => go('scan');
-  $('#bankBtn').onclick = () => go('bank');
 };
 
 // 通知：別人加入了我參加的航程（依加入時間判斷是否未讀）
