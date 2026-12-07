@@ -12,7 +12,7 @@ const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading', 'p
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
-const state = { user: null, profile: null, trips: [], screen: null, cleanup: null, dropId: null, items: {}, chan: null, tripView: null };
+const state = { user: null, profile: null, trips: [], screen: null, cleanup: null, dropId: null, items: {}, mem: {}, chan: null, tripView: null };
 
 // ===== 小工具 =====
 // 給使用者看的提示（直接顯示訊息內容）
@@ -618,7 +618,7 @@ function openSheet(html, mount) {
   el.className = 'sheet';
   el.innerHTML = `<div class="sheet-box" role="dialog" aria-modal="true">${html}</div>`;
   document.body.appendChild(el);
-  const close = () => { el.remove(); flushTripRefresh(); };
+  const close = () => { if (!el.isConnected) return; el.remove(); el.onClose?.(); flushTripRefresh(); };
   el.addEventListener('click', e => { if (e.target === el) close(); });
   mount?.(el, close);
   return close;
@@ -631,7 +631,8 @@ function itemSheet(t, it, day) {
     openSheet(`<p class="eyebrow">DAY ${it.day}${it.time ? '・' + esc(it.time) : ''}</p><h1 style="font-size:24px">${esc(it.title)}</h1>
       ${it.note ? `<p class="sub" style="white-space:pre-line">${esc(it.note)}</p>` : ''}
       <a class="btn sec" href="${mapsUrl(it)}" target="_blank" rel="noopener">在 Google Maps 開啟</a>
-      <button class="btn sec" data-close>關閉</button>`, (el, close) => { el.querySelector('[data-close]').onclick = close; });
+      ${memLinks(t, it)}
+      <button class="btn sec" data-close>關閉</button>`, (el, close) => { el.querySelector('[data-close]').onclick = close; bindMemLinks(t, it, el, close); });
     return;
   }
   const v = it || { time: '', title: '', place: '', note: '', day };
@@ -645,10 +646,12 @@ function itemSheet(t, it, day) {
     <div><label for="iNote">備註（選填）</label><textarea id="iNote" class="input" maxlength="500" rows="3" style="height:auto;padding:12px 14px;resize:none">${esc(v.note || '')}</textarea></div>
     <p class="err" id="iErr"></p>
     <button class="btn" id="iSave">${it ? '儲存' : '新增'}</button>
+    ${it ? memLinks(t, it) : ''}
     ${it ? '<button class="btn sec danger" id="iDel">刪除這個景點</button>' : ''}
     <button class="btn sec" data-close>取消</button>`, (el, close) => {
     const q = sel => el.querySelector(sel);
     q('[data-close]').onclick = close;
+    if (it) bindMemLinks(t, it, el, close);
     q('#iSave').onclick = async () => {
       const err = q('#iErr'); err.textContent = '';
       const title = q('#iTitle').value.trim();
@@ -673,8 +676,266 @@ function itemSheet(t, it, day) {
   });
 }
 
+// ===== 旅行紀錄：照片＋文字，可以掛在景點上，也可以只屬於某一天 =====
+const MEM_MAX_PHOTOS = 9;
+const thumbPath = p => p.replace(/\.jpg$/, '_t.jpg');
+// state.mem[航程 id] = { list, likes: {紀錄 id: [user id]}, comments: {紀錄 id: [留言]} }；null 代表資料庫還沒設定好
+async function loadMemories(id) {
+  const [m, l, c] = await Promise.all([
+    sb.from('memories').select('*,profiles:created_by(nickname,color)').eq('trip_id', id).order('day').order('created_at'),
+    sb.from('memory_likes').select('memory_id,user_id').eq('trip_id', id),
+    sb.from('memory_comments').select('id,memory_id,user_id,body,created_at,profiles(nickname,color)').eq('trip_id', id).order('created_at'),
+  ]);
+  const err = m.error || l.error || c.error;
+  if (err) { if (/memories|memory_|schema cache|does not exist/i.test(err.message)) { state.mem[id] = null; return; } throw err; }
+  const likes = {}, comments = {};
+  l.data.forEach(x => (likes[x.memory_id] ||= []).push(x.user_id));
+  c.data.forEach(x => (comments[x.memory_id] ||= []).push(x));
+  state.mem[id] = { list: m.data, likes, comments };
+}
+const memList = id => state.mem[id]?.list || [];
+const memById = (id, mid) => memList(id).find(m => m.id === mid);
+
+// 照片是私人檔案，要換成有時效的網址才能顯示；換過的先記起來
+const signed = {};
+async function hydratePhotos(root) {
+  const imgs = [...root.querySelectorAll('img[data-src]')];
+  const now = Date.now(), need = [...new Set(imgs.map(i => i.dataset.src).filter(p => !(signed[p]?.exp > now)))];
+  for (let k = 0; k < need.length; k += 100) {
+    const { data } = await sb.storage.from('memories').createSignedUrls(need.slice(k, k + 100), 3600);
+    (data || []).forEach(d => { if (d.signedUrl) signed[d.path] = { url: d.signedUrl, exp: now + 3500e3 }; });
+  }
+  imgs.forEach(i => { const s = signed[i.dataset.src]; if (s && document.contains(i)) { i.src = s.url; i.removeAttribute('data-src'); } });
+}
+const photoImg = (p, cls = '', alt = '旅行照片') => {
+  const s = signed[p];
+  return s?.exp > Date.now() ? `<img class="${cls}" src="${esc(s.url)}" alt="${alt}" loading="lazy">` : `<img class="${cls}" data-src="${esc(p)}" alt="${alt}" loading="lazy">`;
+};
+
+// 上傳前在手機上縮小、轉成 JPEG（順便去掉照片裡的 GPS 等資訊）
+async function shrinkPhoto(file, max, quality) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((ok, bad) => c.toBlob(b => b ? ok(b) : bad(new UErr('照片處理失敗，請換一張試試')), 'image/jpeg', quality));
+  } catch (e) { throw e instanceof UErr ? e : new UErr('這張照片讀不出來，請換一張試試'); }
+  finally { URL.revokeObjectURL(url); }
+}
+async function uploadPhotos(t, memId, files, onStep) {
+  const done = [], bucket = sb.storage.from('memories');
+  try {
+    for (let k = 0; k < files.length; k++) {
+      onStep(k + 1, files.length);
+      const [big, small] = await Promise.all([shrinkPhoto(files[k], 1600, 0.82), shrinkPhoto(files[k], 480, 0.75)]);
+      const p = `${t.id}/${state.user.id}/${memId}/${Date.now().toString(36)}${k}.jpg`;
+      for (const [path, blob] of [[p, big], [thumbPath(p), small]]) {
+        const { error } = await bucket.upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+        if (error) throw error;
+      }
+      done.push(p);
+    }
+    return done;
+  } catch (e) { await removePhotos(done); throw e; }
+}
+async function removePhotos(paths) {
+  const all = paths.flatMap(p => [p, thumbPath(p)]);
+  for (let k = 0; k < all.length; k += 100) await sb.storage.from('memories').remove(all.slice(k, k + 100));
+}
+
+const timeAgo = iso => new Date(iso).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const heart = on => `<svg width="20" height="20" viewBox="0 0 24 24" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z"/></svg>`;
+const bubble = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>';
+function memMeta(t, m) {
+  const it = m.item_id && (state.items[t.id] || []).find(x => x.id === m.item_id);
+  return `Day ${m.day}${dayLabel(t, m.day) ? '（' + dayLabel(t, m.day) + '）' : ''}${it ? '・📍' + esc(it.title) : ''}`;
+}
+function memActions(t, m) {
+  const likes = state.mem[t.id].likes[m.id] || [], mine = likes.includes(state.user.id);
+  const nc = (state.mem[t.id].comments[m.id] || []).length;
+  return `<div class="mem-act"><button class="mem-like" data-like="${m.id}" aria-pressed="${mine}" aria-label="${mine ? '收回愛心' : '按愛心'}，目前 ${likes.length} 個">${heart(mine)}<span>${likes.length || ''}</span></button>
+    <span class="mem-cmt">${bubble}<span>${nc || ''}</span></span></div>`;
+}
+function memCardHtml(t, m) {
+  const ph = m.photos || [];
+  return `<article class="mem" data-mem="${m.id}" role="button" tabindex="0">
+    <div class="row" style="gap:10px">${avatarHtml(m.profiles)}<div class="grow"><b>${esc(m.profiles?.nickname)}</b><div class="sub" style="font-size:12px">${memMeta(t, m)}</div></div></div>
+    ${m.body ? `<p class="mem-body">${esc(m.body)}</p>` : ''}
+    ${ph.length ? `<div class="mem-grid n${Math.min(ph.length, 3)}">${ph.map(p => photoImg(thumbPath(p))).join('')}</div>` : ''}
+    ${memActions(t, m)}
+  </article>`;
+}
+async function toggleLike(t, mid) {
+  const L = state.mem[t.id].likes, arr = L[mid] ||= [], mine = arr.includes(state.user.id);
+  L[mid] = mine ? arr.filter(u => u !== state.user.id) : [...arr, state.user.id];   // 先更新畫面
+  document.querySelectorAll(`[data-like="${mid}"]`).forEach(b => { b.outerHTML = memActions(t, memById(t.id, mid)).match(/<button[\s\S]*?<\/button>/)[0]; });
+  bindLikes(t, document);
+  const { error } = mine
+    ? await sb.from('memory_likes').delete().eq('memory_id', mid).eq('user_id', state.user.id)
+    : await sb.from('memory_likes').insert({ memory_id: mid, trip_id: t.id });
+  if (error) { toast(errText(error)); await loadMemories(t.id); rerenderTrip(); }
+}
+function bindLikes(t, root) {
+  root.querySelectorAll('[data-like]').forEach(b => { b.onclick = e => { e.stopPropagation(); toggleLike(t, b.dataset.like); }; });
+}
+const rerenderTrip = () => { const v = state.tripView; if (state.screen === 'trip' && v) go('trip', v, { quiet: true }); };
+
+// 紀錄分頁：依天數排成時間軸；focus = 只看某個景點的紀錄
+function memoTabHtml(t, focus) {
+  const M = state.mem[t.id];
+  if (M === null) return '<div class="empty">旅行紀錄還沒啟用<br>請先在 Supabase 執行 004_memories.sql</div>';
+  if (!M) return '<div class="empty">載入中…</div>';
+  const fIt = focus && (state.items[t.id] || []).find(x => x.id === focus);
+  const list = M.list.filter(m => !focus || m.item_id === focus);
+  const byDay = {};
+  list.forEach(m => (byDay[m.day] ||= []).push(m));
+  return `
+  ${canEdit(t) ? '<button class="btn" id="addMem">＋ 新增紀錄</button>' : ''}
+  ${fIt ? `<button class="chip" id="clearFocus" style="align-self:flex-start;cursor:pointer;background:transparent;color:var(--gold);border-color:var(--gold);min-height:32px">只看：📍${esc(fIt.title)}　✕</button>` : ''}
+  ${list.length ? Object.keys(byDay).sort((a, b) => a - b).map(d => `
+    <div class="mem-day"><b>DAY ${d}</b>${dayLabel(t, +d) ? `<span>${dayLabel(t, +d)}</span>` : ''}</div>
+    ${byDay[d].map(m => memCardHtml(t, m)).join('')}`).join('')
+    : `<div class="empty">${fIt ? '這個景點還沒有紀錄' : '還沒有任何紀錄'}${canEdit(t) ? '<br>拍下的照片、當下的心情，都可以記在這裡' : ''}</div>`}`;
+}
+function mountMemoTab(t, focus) {
+  $('#addMem') && ($('#addMem').onclick = () => memEditSheet(t, null, { day: state.tripView.day, item: focus || null }));
+  $('#clearFocus') && ($('#clearFocus').onclick = () => go('trip', { id: t.id, tab: 'memo' }, { quiet: true }));
+  $app.querySelectorAll('.mem').forEach(el => {
+    const open = () => memDetailSheet(t, el.dataset.mem);
+    el.onclick = open; el.onkeydown = e => { if (e.key === 'Enter') open(); };
+  });
+  bindLikes(t, $app);
+  hydratePhotos($app);
+}
+
+// 新增／編輯紀錄
+function memEditSheet(t, m, { day = 1, item = null } = {}) {
+  const days = tripDays(t);
+  const keep = [...(m?.photos || [])], picks = [];   // keep：原本的照片路徑；picks：新選的檔案
+  const v = m || { body: '', day: item ? ((state.items[t.id] || []).find(x => x.id === item)?.day || day) : day, item_id: item };
+  const stopOpts = d => `<option value="">不掛在景點上</option>` + dayItems(t.id, d).map(i => `<option value="${i.id}" ${i.id === v.item_id ? 'selected' : ''}>${esc((i.time ? i.time + ' ' : '') + i.title)}</option>`).join('');
+  openSheet(`<p class="eyebrow">${m ? 'EDIT LOG' : 'NEW LOG'}</p><h1 style="font-size:24px">${m ? '編輯紀錄' : '新增紀錄'}</h1>
+    <div class="mem-picks" id="mPicks"></div>
+    <label class="btn sec" style="border-style:dashed" id="mPickBtn">＋ 選擇照片<input type="file" accept="image/*" multiple hidden id="mFile"></label>
+    <div><label for="mBody">想記下什麼（選填）</label><textarea id="mBody" class="input" maxlength="1000" rows="4" style="height:auto;padding:12px 14px;resize:none" placeholder="今天最難忘的事…">${esc(v.body || '')}</textarea></div>
+    <div class="row">
+      <div class="grow"><label for="mDay">第幾天</label><select id="mDay" class="input">${Array.from({ length: days }, (_, k) => `<option value="${k + 1}" ${k + 1 === v.day ? 'selected' : ''}>Day ${k + 1}${dayLabel(t, k + 1) ? '（' + dayLabel(t, k + 1) + '）' : ''}</option>`).join('')}</select></div>
+      <div class="grow"><label for="mItem">景點（選填）</label><select id="mItem" class="input">${stopOpts(v.day)}</select></div>
+    </div>
+    <p class="err" id="mErr"></p>
+    <button class="btn" id="mSave">${m ? '儲存' : '發布紀錄'}</button>
+    <button class="btn sec" data-close>取消</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    const urls = new Map();
+    const draw = () => {
+      q('#mPicks').innerHTML = keep.map((p, k) => `<span class="mem-pick">${photoImg(thumbPath(p))}<button data-rk="${k}" aria-label="移除這張照片">✕</button></span>`).join('')
+        + picks.map((f, k) => { if (!urls.has(f)) urls.set(f, URL.createObjectURL(f)); return `<span class="mem-pick"><img src="${urls.get(f)}" alt="新選的照片"><button data-rp="${k}" aria-label="移除這張照片">✕</button></span>`; }).join('');
+      q('#mPickBtn').hidden = keep.length + picks.length >= MEM_MAX_PHOTOS;
+      q('#mPicks').querySelectorAll('[data-rk]').forEach(b => b.onclick = () => { keep.splice(+b.dataset.rk, 1); draw(); });
+      q('#mPicks').querySelectorAll('[data-rp]').forEach(b => b.onclick = () => { picks.splice(+b.dataset.rp, 1); draw(); });
+      hydratePhotos(q('#mPicks'));
+    };
+    draw();
+    q('#mFile').onchange = e => {
+      const room = MEM_MAX_PHOTOS - keep.length - picks.length, files = [...e.target.files];
+      picks.push(...files.slice(0, room));
+      if (files.length > room) toast(`一則紀錄最多 ${MEM_MAX_PHOTOS} 張照片`);
+      e.target.value = ''; draw();
+    };
+    q('#mDay').onchange = () => { v.item_id = q('#mItem').value || null; q('#mItem').innerHTML = stopOpts(+q('#mDay').value); };
+    const cleanup = () => urls.forEach(u => URL.revokeObjectURL(u));
+    q('[data-close]').onclick = () => { cleanup(); close(); };
+    q('#mSave').onclick = async () => {
+      const err = q('#mErr'), btn = q('#mSave'); err.textContent = '';
+      const body = q('#mBody').value.trim();
+      if (!body && !keep.length && !picks.length) { err.textContent = '請至少放一張照片或寫幾個字'; return; }
+      btn.disabled = true;
+      const id = m?.id || crypto.randomUUID();
+      let added = [];
+      try {
+        added = await uploadPhotos(t, id, picks, (k, n) => { btn.textContent = `上傳照片 ${k}/${n}…`; });
+        btn.textContent = '儲存中…';
+        const row = { body: body || null, day: +q('#mDay').value, item_id: q('#mItem').value || null, photos: [...keep, ...added], updated_at: new Date().toISOString() };
+        const { error } = m ? await sb.from('memories').update(row).eq('id', id) : await sb.from('memories').insert({ ...row, id, trip_id: t.id });
+        if (error) throw error;
+        if (m) { const gone = m.photos.filter(p => !keep.includes(p)); if (gone.length) removePhotos(gone); }
+        await loadMemories(t.id); cleanup(); close();
+        go('trip', { id: t.id, tab: 'memo', focus: state.tripView?.focus }, { quiet: true });
+      } catch (e) {
+        if (added.length) removePhotos(added);
+        btn.disabled = false; btn.textContent = m ? '儲存' : '發布紀錄'; err.textContent = errText(e);
+      }
+    };
+  });
+}
+
+// 紀錄內容：大圖、愛心、留言
+function memDetailSheet(t, mid) {
+  const m = memById(t.id, mid);
+  if (!m) return;
+  const own = m.created_by === state.user.id, owner = myRole(t) === 'owner';
+  const cmts = () => (state.mem[t.id].comments[mid] || []).map(c => `<div class="cmt">${avatarHtml(c.profiles)}<div class="grow"><b>${esc(c.profiles?.nickname)}</b> <span class="sub" style="font-size:11px">${timeAgo(c.created_at)}</span><div>${esc(c.body)}</div></div>
+      ${c.user_id === state.user.id || owner ? `<button class="cmt-del" data-dc="${c.id}" aria-label="刪除留言">✕</button>` : ''}</div>`).join('') || '<p class="sub" style="margin:0;font-size:13px">還沒有留言</p>';
+  openSheet(`<div class="row" style="gap:10px">${avatarHtml(m.profiles)}<div class="grow"><b>${esc(m.profiles?.nickname)}</b><div class="sub" style="font-size:12px">${memMeta(t, m)}・${timeAgo(m.created_at)}</div></div></div>
+    ${m.body ? `<p class="mem-body" style="-webkit-line-clamp:unset">${esc(m.body)}</p>` : ''}
+    ${(m.photos || []).map(p => photoImg(p, 'mem-big')).join('')}
+    ${memActions(t, m)}
+    <div class="cmts" id="cmts">${cmts()}</div>
+    <div class="row"><input id="cIn" class="input grow" maxlength="300" placeholder="留言…" enterkeyhint="send"><button class="btn" id="cSend" style="width:auto;padding:0 18px">送出</button></div>
+    ${own && canEdit(t) ? '<button class="btn sec" id="mEdit">編輯這則紀錄</button>' : ''}
+    ${own || owner ? '<button class="btn sec danger" id="mDel">刪除這則紀錄</button>' : ''}
+    <button class="btn sec" data-close>關閉</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    hydratePhotos(el); bindLikes(t, el);
+    el.onClose = () => { if (!el.toEdit) rerenderTrip(); };
+    q('[data-close]').onclick = close;
+    const bindDel = () => q('#cmts').querySelectorAll('[data-dc]').forEach(b => b.onclick = async () => {
+      const { error } = await sb.from('memory_comments').delete().eq('id', b.dataset.dc);
+      if (error) { toast(errText(error)); return; }
+      state.mem[t.id].comments[mid] = (state.mem[t.id].comments[mid] || []).filter(c => c.id !== b.dataset.dc);
+      q('#cmts').innerHTML = cmts(); bindDel();
+    });
+    bindDel();
+    const send = async () => {
+      const body = q('#cIn').value.trim();
+      if (!body) return;
+      q('#cSend').disabled = true;
+      const { data, error } = await sb.from('memory_comments').insert({ memory_id: mid, trip_id: t.id, body }).select('id,memory_id,user_id,body,created_at,profiles(nickname,color)').single();
+      q('#cSend').disabled = false;
+      if (error) { toast(errText(error)); return; }
+      (state.mem[t.id].comments[mid] ||= []).push(data);
+      q('#cIn').value = ''; q('#cmts').innerHTML = cmts(); bindDel();
+    };
+    q('#cSend').onclick = send;
+    q('#cIn').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) send(); };
+    q('#mEdit') && (q('#mEdit').onclick = () => { el.toEdit = true; close(); memEditSheet(t, m); });
+    q('#mDel') && twoStep(q('#mDel'), '再按一次確認刪除', async () => {
+      const { error } = await sb.from('memories').delete().eq('id', mid);
+      if (error) throw error;
+      if (m.photos?.length) removePhotos(m.photos);
+      await loadMemories(t.id); close();
+    });
+  });
+}
+
+// 景點卡片上的紀錄數、景點面板裡的紀錄入口
+const memCount = (id, itemId) => memList(id).filter(m => m.item_id === itemId).length;
+function memLinks(t, it) {
+  if (state.mem[t.id] === null) return '';
+  const n = memCount(t.id, it.id);
+  return `${n ? `<button class="btn sec" data-mlook>看這裡的紀錄（${n}）</button>` : ''}${canEdit(t) ? '<button class="btn sec" data-mnew style="border-style:dashed">＋ 為這裡寫一則紀錄</button>' : ''}`;
+}
+function bindMemLinks(t, it, el, close) {
+  const look = el.querySelector('[data-mlook]'), add = el.querySelector('[data-mnew]');
+  look && (look.onclick = () => { close(); go('trip', { id: t.id, tab: 'memo', focus: it.id }, { quiet: true }); });
+  add && (add.onclick = () => { close(); memEditSheet(t, null, { day: it.day, item: it.id }); });
+}
+
 const ROLE = { owner: '團主', crew: '船員', passenger: '乘客' };
-screens.trip = ({ id, tab = 'plan', day = 1 }) => {
+screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
   const t = tripById(id);
   if (!t) return `<section class="screen">${backBtn('home')}<div class="empty">找不到這趟航程，可能已被刪除或你已退出</div></section>`;
   const role = myRole(t), edit = canEdit(t), days = tripDays(t);
@@ -690,6 +951,7 @@ screens.trip = ({ id, tab = 'plan', day = 1 }) => {
     ${items.length ? items.map(it => `<div class="item" data-item="${it.id}" role="button" tabindex="0">
       <span class="time">${esc(it.time || '--:--')}</span>
       <span class="grow"><span class="ttl">${esc(it.title)}</span>${it.note ? `<span class="nt">${esc(it.note)}</span>` : ''}</span>
+      ${memCount(t.id, it.id) ? `<span class="mem-badge" aria-label="${memCount(t.id, it.id)} 則紀錄">📷${memCount(t.id, it.id)}</span>` : ''}
       <a class="maplink" href="${mapsUrl(it)}" target="_blank" rel="noopener" aria-label="在 Google Maps 開啟 ${esc(it.title)}">${pin}</a>
       ${edit ? grip : ''}
     </div>`).join('') : `<div class="empty" style="padding:24px 10px">Day ${day} 還沒有安排${edit ? '<br>按下面的「＋ 新增景點」開始規劃' : ''}</div>`}
@@ -712,20 +974,20 @@ screens.trip = ({ id, tab = 'plan', day = 1 }) => {
 <section class="screen">
   <div class="row" style="justify-content:space-between">${backBtn(t.star ? 'bank' : 'home')}${edit ? `<button class="icon-btn" id="editTrip" aria-label="編輯航程">${editIcon}</button>` : ''}</div>
   ${ticketHtml(t).replace(`<button class="ticket" data-trip="${t.id}">`, '<div class="ticket" style="cursor:default">').replace(/<\/button>$/, '</div>')}
-  <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('crew', `船員・${t.trip_members.length}`)}</div>
-  ${tab === 'plan' ? plan : crew}
+  <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('memo', `紀錄${memList(id).length ? '・' + memList(id).length : ''}`)}${tabBtn('crew', `船員・${t.trip_members.length}`)}</div>
+  ${tab === 'plan' ? plan : tab === 'memo' ? memoTabHtml(t, focus) : crew}
 </section>`;
 };
 screens.trip.load = async ({ id }) => {
   if (!tripById(id)) await loadTrips();
   // 第一次進入這趟航程才重新讀取；之後切換分頁、天數靠即時同步保持最新
-  if (tripById(id) && (state.chan?.id !== id || !state.items[id])) await loadItems(id);
+  if (tripById(id) && (state.chan?.id !== id || !state.items[id] || state.mem[id] === undefined)) await Promise.all([loadItems(id), loadMemories(id)]);
 };
-screens.trip.mount = ({ id, tab = 'plan', day = 1 }) => {
+screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
   const t = tripById(id);
   if (!t) return;
   day = Math.min(Math.max(1, +day || 1), tripDays(t));
-  state.tripView = { id, tab, day };
+  state.tripView = { id, tab, day, focus };
   watchTrip(id);
   $('#editTrip') && ($('#editTrip').onclick = () => go('editTrip', { id }));
   $app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => go('trip', { id, tab: b.dataset.tab, day }, { quiet: true }));
@@ -741,6 +1003,7 @@ screens.trip.mount = ({ id, tab = 'plan', day = 1 }) => {
     $app.querySelector('.day[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
     return;
   }
+  if (tab === 'memo') { mountMemoTab(t, focus); return; }
   $('#inviteBtn') && ($('#inviteBtn').onclick = () => go('invite', { id }));
   $app.querySelectorAll('[data-role]').forEach(b => b.onclick = () => busy(b, async () => {
     const { error } = await sb.from('trip_members').update({ role: b.dataset.to }).eq('trip_id', id).eq('user_id', b.dataset.role);
@@ -748,6 +1011,8 @@ screens.trip.mount = ({ id, tab = 'plan', day = 1 }) => {
     await loadTrips(); go('trip', { id, tab: 'crew' }, { quiet: true });
   }));
   $('#delBtn') && twoStep($('#delBtn'), '再按一次：所有人的資料都會刪除', async () => {
+    const photos = memList(id).flatMap(m => m.photos || []);   // 照片檔案不會跟著資料表刪除，要先清掉
+    if (photos.length) await removePhotos(photos);
     const { error } = await sb.from('trips').delete().eq('id', id);
     if (error) throw error;
     await loadTrips(); toast('航程已刪除'); go('home');
@@ -852,6 +1117,12 @@ function watchTrip(id) {
   const ch = sb.channel('trip-' + id)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_items', filter: `trip_id=eq.${id}` }, onItems)
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'trip_items' }, onItems)   // 刪除事件不支援篩選，收到就重新讀一次
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'memories', filter: `trip_id=eq.${id}` }, onItems)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'memory_likes', filter: `trip_id=eq.${id}` }, onItems)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'memory_comments', filter: `trip_id=eq.${id}` }, onItems)
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'memories' }, onItems)
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'memory_likes' }, onItems)
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'memory_comments' }, onItems)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'trips', filter: `id=eq.${id}` }, onTrip)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_members', filter: `trip_id=eq.${id}` }, onTrip)
     .subscribe();
@@ -863,7 +1134,7 @@ function scheduleTripRefresh(id, trips) {
   refreshTimer = setTimeout(async () => {
     // 正在拖拉或正在填寫時先不刷新，結束後再補上
     if (drag.active || document.querySelector('.sheet')) { refreshPending = { id, trips: trips || refreshPending?.trips }; return; }
-    try { if (trips) await loadTrips(); await loadItems(id); } catch (e) { console.warn(e); return; }
+    try { if (trips) await loadTrips(); await Promise.all([loadItems(id), loadMemories(id)]); } catch (e) { console.warn(e); return; }
     const v = state.tripView;
     if (state.screen === 'trip' && v?.id === id) go('trip', v, { quiet: true });
   }, 300);

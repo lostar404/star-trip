@@ -130,3 +130,27 @@ select.input{appearance:none;-webkit-appearance:none}
 /* 底部彈出面板 */
 .sheet{position:fixed;inset:0;z-index:50;background:rgba(5,8,20,.6);display:flex;align-items:flex-end;justify-content:center}
 .sheet-box{width:100%;max-width:480px;max-height:88vh;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-bottom:none;border-radius:24px 24px 0 0;padding:22px 22px calc(22px + var(--safe-b));display:flex;flex-direction:column;gap:12px}
+/* 旅行紀錄 */
+.mem{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:10px;cursor:pointer}
+.mem-body{margin:0;font-size:15px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.mem-grid{display:grid;gap:4px;border-radius:12px;overflow:hidden}
+.mem-grid img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:#1A2148}
+.mem-grid.n1{grid-template-columns:1fr}.mem-grid.n1 img{aspect-ratio:4/3}
+.mem-grid.n2{grid-template-columns:1fr 1fr}
+.mem-grid.n3{grid-template-columns:repeat(3,1fr)}
+.mem-act{display:flex;align-items:center;gap:16px}
+.mem-like,.mem-cmt{display:flex;align-items:center;gap:6px;color:var(--sub2);font-size:14px;min-height:36px}
+.mem-like{border:none;background:none;padding:0 4px 0 0;cursor:pointer;font-family:inherit}
+.mem-like[aria-pressed="true"]{color:var(--coral)}
+.mem-day{display:flex;align-items:baseline;gap:8px;margin-top:6px;font-family:'Space Grotesk',sans-serif;color:var(--gold);letter-spacing:1px}
+.mem-day span{color:var(--sub);font-size:13px}
+.mem-picks{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.mem-picks:empty{display:none}
+.mem-pick{position:relative}
+.mem-pick img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block;background:#1A2148}
+.mem-pick button{position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:50%;border:none;background:rgba(5,8,20,.75);color:#fff;font-size:13px;cursor:pointer}
+.mem-big{width:100%;border-radius:12px;display:block;background:#1A2148;min-height:120px}
+.cmts{display:flex;flex-direction:column;gap:12px;border-top:1px solid var(--line);padding-top:12px}
+.cmt{display:flex;gap:10px;align-items:flex-start;font-size:14px;overflow-wrap:anywhere}
+.cmt-del{border:none;background:none;color:var(--sub);width:32px;height:32px;cursor:pointer;flex-shrink:0}
+.mem-badge{font-size:12px;color:var(--sub2);flex-shrink:0}
