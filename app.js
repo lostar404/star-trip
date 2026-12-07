@@ -318,48 +318,72 @@ const starredTrips = () => state.trips.filter(t => t.star).sort((a, b) => b.star
 // 塗色頁網址：帶入航程 id 和機票顏色
 const paintUrl = t => `paint.html?trip=${t.id}&color=${String(t.color).replace('#', '')}`;
 
-// 星星玻璃瓶：完成的旅程變成星星，顏色就是當初選的機票顏色
-const JAR_PATH = 'M66 30 H134 V44 Q134 50 142 54 Q178 66 178 104 V198 Q178 222 154 222 H46 Q22 222 22 198 V104 Q22 66 58 54 Q66 50 66 44 Z';
+// ===== 許願小瓶串：完成的旅程裝進小瓶，掛成一串 =====
 const STAR_PATH = 'M0,-10 L2.9,-3.6 9.5,-3.1 4.5,1.3 5.9,8.1 0,4.6 -5.9,8.1 -4.5,1.3 -9.5,-3.1 -2.9,-3.6 Z';
-function jarHtml(trips, size = 1) {
-  const n = trips.length, shown = trips.slice(0, 30);
-  // 顏色變深，用來畫星星的厚度
-  const darken = (hex, f) => { const v = parseInt(String(hex).slice(1, 7), 16) || 0xFFC861; return '#' + [v >> 16 & 255, v >> 8 & 255, v & 255].map(c => Math.round(c * f).toString(16).padStart(2, '0')).join(''); };
-  // 星星從瓶底往上堆，每排錯開一點，看起來比較自然；每顆用「深色厚度＋本體＋光影＋高光」做出立體糖果感
-  const stars = shown.map((t, k) => {
-    const row = Math.floor(k / 5), col = k % 5;
-    const x = 52 + col * 24 + (row % 2 ? 12 : 0) + ((k * 7) % 5) - 2;
-    const y = 192 - row * 20 - ((k * 3) % 4);
-    const rot = (k * 37) % 72 - 36, c = /^#[0-9A-Fa-f]{6}$/.test(t.color) ? t.color : '#FFC861';
-    const drop = t.id === state.dropId ? ' class="drop"' : '';
-    // 外層 .js 由物理模擬控制位置和角度；初始位置是整齊堆在瓶底
-    const body = `class="js" data-id="${t.id}" data-x="${x}" data-y="${y}" data-a="${rot}" transform="translate(${x} ${y}) rotate(${rot})"`;
-    if (t.star?.thumb) return `<g ${body}><g${drop}>
-      <image href="${esc(t.star.thumb)}" x="-15" y="-15" width="30" height="30"/></g></g>`;
-    return `<g ${body}><g${drop}><g transform="scale(1.25)" filter="url(#glow)">
-      <path d="${STAR_PATH}" transform="translate(1.1 1.6)" fill="${darken(c, 0.62)}" stroke="${darken(c, 0.62)}" stroke-width="1.6" stroke-linejoin="round"/>
-      <path d="${STAR_PATH}" fill="${c}" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>
-      <path d="${STAR_PATH}" fill="url(#shine)"/>
-      <ellipse cx="-2.6" cy="-3.6" rx="2.2" ry="1.2" transform="rotate(-30 -2.6 -3.6)" fill="#fff" opacity=".85"/>
-    </g></g></g>`;
+const VIAL_BODY = 'M-9,62 C-9,70 -30,76 -30,98 L-30,150 Q-30,170 -12,171 L12,171 Q30,170 30,150 L30,98 C30,76 9,70 9,62 Z';
+const hexMix = (hex, f, to = 0) => { const v = parseInt(String(hex).slice(1, 7), 16) || 0xFFC861; return '#' + [v >> 16 & 255, v >> 8 & 255, v & 255].map(c => Math.round(to ? c + (255 - c) * f : c * f).toString(16).padStart(2, '0')).join(''); };
+const tripColor = t => /^#[0-9A-Fa-f]{6}$/.test(t.color) ? t.color : '#FFC861';
+const tripYear = t => (t.start_date || t.star.created_at).slice(0, 4);
+// 一個小瓶（以吊繩的掛點為原點，往下長）
+function vialSvg(t, k, sel) {
+  const c = tripColor(t), light = hexMix(c, .3, 1);
+  const dust = Array.from({ length: 9 }, (_, i) => `<circle cx="${-18 + (i * 11 + k * 5) % 36}" cy="${162 - (i * 5) % 7}" r="${1 + (i % 3) * .5}" fill="${light}" opacity=".9"/>`).join('');
+  const starInside = t.star?.thumb
+    ? `<image href="${esc(t.star.thumb)}" x="-19" y="101" width="38" height="38"/>`
+    : `<g transform="translate(0 120) scale(1.75)" filter="url(#vglow)"><path d="${STAR_PATH}" fill="${c}" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/></g>`;
+  const label = [...(t.name || t.to_code)].slice(0, 4).join('');
+  const date = (t.start_date || t.star.created_at).slice(0, 7).replace('-', '.');
+  return `${sel ? `<ellipse cx="0" cy="118" rx="52" ry="70" fill="${c}" opacity=".25" filter="url(#vsoft)"/>` : ''}
+    <path d="M0,0 L0,30" stroke="#B88B5E" stroke-width="1.6"/>
+    <rect x="-11" y="28" width="22" height="22" rx="5" fill="url(#vcork)"/><path d="M-7 33 h3 M2 36 h4 M-5 42 h3 M3 45 h3" stroke="#8A5E3A" stroke-width="1.2" stroke-linecap="round"/>
+    <rect x="-13" y="46" width="26" height="7" rx="3.5" fill="rgba(220,215,255,.22)" stroke="rgba(230,226,255,.75)" stroke-width="1.4"/>
+    <rect x="-9" y="52" width="18" height="12" fill="rgba(220,215,255,.12)" stroke="rgba(230,226,255,.6)" stroke-width="1.2"/>
+    <path d="M-10 54 Q0 57 10 54 M-10 57 Q0 60 10 57 M-10 60 Q0 63 10 60" stroke="#C9A27A" stroke-width="1.6" fill="none"/>
+    <path d="${VIAL_BODY}" fill="url(#vglass)" stroke="rgba(230,226,255,.8)" stroke-width="1.6"/>
+    <path d="${VIAL_BODY}" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="5" transform="translate(0 2) scale(.9 .97)"/>
+    ${dust}<ellipse cx="0" cy="164" rx="22" ry="4" fill="${c}" opacity=".18"/>
+    ${starInside}
+    <path d="M-20 168 Q0 174 20 168" stroke="rgba(255,255,255,.35)" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <path d="M-22 96 Q-25 125 -22 152" stroke="rgba(255,255,255,.5)" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <circle cx="-19" cy="88" r="2" fill="#fff" opacity=".7"/><path d="M22 104 Q24 120 22 132" stroke="rgba(255,255,255,.22)" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <path d="M9 58 Q22 66 26 80" stroke="#B88B5E" stroke-width="1" fill="none"/>
+    <g transform="translate(26 80) rotate(14)"><path d="M0,-6 L44,-6 L44,20 L0,20 L-7,7 Z" fill="#E9D3B5" stroke="#C9A27A" stroke-width="1"/>
+      <circle cx="-1" cy="7" r="2.6" fill="#0B1026" stroke="#C9A27A" stroke-width="1"/>
+      <text x="22" y="6" text-anchor="middle" font-size="10" font-weight="700" fill="#5A3B22">${esc(label)}</text>
+      <text x="22" y="16" text-anchor="middle" font-family="Space Grotesk" font-size="7" fill="#7A5A3A">${date}</text></g>`;
+}
+// 一整串（可以左右捲動）；mini 是首頁用的小尺寸
+function vialsHtml(trips, { mini = false, sel = null } = {}) {
+  const sc = mini ? .78 : 1.12, gap = mini ? 92 : 120, x0 = mini ? 52 : 70, y0 = 26, sag = 30;
+  const n = trips.length, W = Math.max(mini ? 340 : 390, x0 * 2 + (n - 1) * gap + 40), H = Math.round(y0 + sag + 196 * sc);
+  const qy = x => {   // 吊繩（二次貝茲曲線）在 x 處的高度
+    let lo = 0, hi = 1, t = .5;
+    for (let i = 0; i < 30; i++) { t = (lo + hi) / 2; const xt = (1 - t) ** 2 * -20 + 2 * (1 - t) * t * (W / 2) + t * t * (W + 20); if (xt < x) lo = t; else hi = t; }
+    return (1 - t) ** 2 * y0 + 2 * (1 - t) * t * (y0 + sag * 2) + t * t * y0;
+  };
+  const xs = trips.map((_, k) => x0 + k * gap);
+  const bulbs = [x0 - gap / 2, ...xs.map(x => x + gap / 2)].map(bx => {
+    const by = qy(bx) + 7;
+    return `<circle cx="${bx}" cy="${by.toFixed(0)}" r="8" fill="#FFD27A" opacity=".45" filter="url(#vsoft)"/><circle cx="${bx}" cy="${by.toFixed(0)}" r="3.2" fill="#FFF1C9"/><rect x="${bx - 2.5}" y="${(by - 8).toFixed(0)}" width="5" height="4" rx="1" fill="#8A7A6A"/>`;
   }).join('');
-  return `<div class="jar" style="height:${250 * size}px">
-    <svg viewBox="0 0 200 240" width="${200 * size}" height="${240 * size}" role="img" aria-label="星星玻璃瓶，${n} 顆星星">
+  const items = trips.map((t, k) => {
+    const y = qy(xs[k]) - 2, drop = t.id === state.dropId ? ' class="drop"' : '';
+    return `<g class="vial" data-id="${t.id}" data-x="${xs[k]}" data-y="${y.toFixed(1)}" transform="translate(${xs[k]} ${y.toFixed(1)})" style="cursor:pointer">
+      <g${drop}><g transform="scale(${sc})">${vialSvg(t, k, t.id === sel)}</g></g></g>`;
+  }).join('');
+  // L：擺錘長度（掛點到瓶身中心）；D：相鄰兩瓶瓶身中心的最小距離（含吊牌的寬度）
+  return `<div class="vials" data-l="${(118 * sc).toFixed(1)}" data-d="${(76 * sc).toFixed(1)}" data-gap="${gap}">
+    <div class="vials-scroll"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="許願小瓶串，${n} 瓶">
       <defs>
-        <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="1.8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-        <radialGradient id="shine" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></radialGradient>
-        <linearGradient id="glass" x1="0" x2="1"><stop offset="0" stop-color="#B9AEFF" stop-opacity=".18"/><stop offset=".5" stop-color="#B9AEFF" stop-opacity=".05"/><stop offset="1" stop-color="#B9AEFF" stop-opacity=".15"/></linearGradient>
+        <filter id="vglow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="1.8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <filter id="vsoft" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="8"/></filter>
+        <linearGradient id="vglass" x1="0" x2="1"><stop offset="0" stop-color="#C9C2FF" stop-opacity=".26"/><stop offset=".35" stop-color="#C9C2FF" stop-opacity=".06"/><stop offset=".75" stop-color="#C9C2FF" stop-opacity=".08"/><stop offset="1" stop-color="#C9C2FF" stop-opacity=".22"/></linearGradient>
+        <linearGradient id="vcork" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#D9AE80"/><stop offset="1" stop-color="#A8774C"/></linearGradient>
       </defs>
-      <rect x="72" y="6" width="56" height="24" rx="6" fill="#C9A27A"/><rect x="72" y="6" width="56" height="7" rx="3" fill="#E0BE96"/>
-      <path d="${JAR_PATH}" fill="url(#glass)" stroke="rgba(205,198,255,.65)" stroke-width="2.5"/>
-      <clipPath id="jarClip"><path d="${JAR_PATH}"/></clipPath>
-      <g clip-path="url(#jarClip)">${stars}</g>
-      <path d="M40 100 Q38 150 42 196" stroke="rgba(255,255,255,.35)" stroke-width="6" stroke-linecap="round" fill="none"/>
-      <path d="M56 92 Q53 110 55 128" stroke="rgba(255,255,255,.25)" stroke-width="3" stroke-linecap="round" fill="none"/>
-      <path d="M66 30 H134" stroke="rgba(205,198,255,.65)" stroke-width="2.5"/>
-    </svg>
-    <div class="count"><b>${n}</b>顆星星・完成的旅程${n > shown.length ? `（瓶裡顯示最近 ${shown.length} 顆）` : ''}</div>
-  </div>`;
+      <path d="M-20 ${y0} Q${W / 2} ${y0 + sag * 2} ${W + 20} ${y0}" stroke="#B88B5E" stroke-width="2.2" fill="none"/>
+      <path d="M-20 ${y0} Q${W / 2} ${y0 + sag * 2} ${W + 20} ${y0}" stroke="#8A5E3A" stroke-width="1" stroke-dasharray="3 4" fill="none" opacity=".6"/>
+      ${bulbs}${items}
+    </svg></div></div>`;
 }
 
 screens.home = () => {
@@ -383,7 +407,10 @@ screens.home = () => {
   </div>
   <span class="sub">待發射・${active.length} 張登機證</span>
   ${active.length ? active.map(ticketHtml).join('') : `<div class="empty">還沒有任何航程<br>按「＋ 新航程」建立第一張機票，<br>或點右上角的掃碼圖示，輸入朋友給的邀請碼</div>`}
-  <button class="card" id="bankBtn" style="text-align:left;color:var(--text);cursor:pointer;margin-top:6px">${jarHtml(starredTrips(), .7)}</button>
+  ${done ? `<div class="card" id="bankBtn" role="button" tabindex="0" style="cursor:pointer;margin-top:6px;padding:12px 0 14px">
+    <div class="row" style="padding:0 16px;justify-content:space-between"><b>許願小瓶</b><span class="sub">${done} 瓶回憶 ›</span></div>
+    ${vialsHtml(starredTrips().slice(0, 8), { mini: true })}</div>`
+    : `<button class="card" id="bankBtn" style="text-align:left;color:var(--text);cursor:pointer;margin-top:6px"><b>許願小瓶</b><div class="sub">完成旅行、畫一顆星星，就會收進小瓶掛在這裡</div></button>`}
 </section>`;
 };
 screens.home.mount = () => {
@@ -706,23 +733,52 @@ screens.welcome = ({ id }) => {
 };
 screens.welcome.mount = ({ id }) => { $('#goBtn').onclick = () => go('trip', { id }); };
 
-screens.bank = () => {
-  const done = starredTrips();
+screens.bank = ({ year = 'all', sel = null } = {}) => {
+  const all = starredTrips();
+  const years = [...new Set(all.map(tripYear))].sort().reverse();
+  const list = year === 'all' ? all : all.filter(t => tripYear(t) === year);
+  const cur = list.find(t => t.id === sel) || list[0];
+  // 統計：城市（目的地代碼）、旅伴（不重複的其他成員）、天數（有填日期的旅程）
+  const cities = new Set(all.map(t => t.to_code)).size;
+  const mates = new Set(all.flatMap(t => t.trip_members.map(m => m.user_id)).filter(id => id !== state.user.id)).size;
+  const days = all.reduce((n, t) => n + (t.start_date && t.end_date ? Math.round((new Date(t.end_date) - new Date(t.start_date)) / 86400000) + 1 : 0), 0);
+  const chip = (y, label) => `<button class="chip" data-year="${y}" style="cursor:pointer;min-height:34px;padding:6px 14px;font-size:13px;${y === year ? 'background:var(--gold);color:var(--ink);border-color:var(--gold);font-weight:700' : 'background:transparent'}">${label}</button>`;
+  if (!all.length) return `
+<section class="screen">
+  <p class="eyebrow" style="color:var(--purple)">STAR VIALS</p><h1>許願小瓶</h1>
+  <div class="empty">還沒有完成的旅程<br>旅行結束後，在航程頁按「完成旅行」<br>幫這趟旅程畫一顆星星，收進小瓶裡</div>
+</section>`;
   return `
 <section class="screen">
-  <p class="eyebrow" style="color:var(--purple)">TICKET BANK</p>
-  <h1>機票存錢筒</h1>
-  ${jarHtml(done)}
-  ${done.length && tiltNeedsPermission && !store.get('st.tilt') && !reduceMotion ? '<button class="btn sec small" id="tiltBtn">開啟傾斜效果：傾斜手機，星星會在瓶裡滾動</button>' : ''}
-  ${done.length ? `<div class="grid2">${done.map((t, k) => `<button class="mini" data-trip="${t.id}" style="${k === 0 ? 'border-color:var(--gold)' : ''};display:flex;gap:8px;align-items:center">
-      <img src="${esc(t.star.thumb)}" alt="" width="44" height="44" style="width:44px;height:44px;flex-shrink:0">
-      <span style="min-width:0"><div class="r" style="font-size:15px">${esc(t.from_code)} → ${esc(t.to_code)}</div><div class="n">${esc(t.name)}</div>
-      <div class="d">${fmtDate(t.star.created_at.slice(0, 10)).slice(0, 7)}・${t.trip_members.length} 位船員</div></span></button>`).join('')}</div>`
-      : '<div class="empty">還沒有完成的旅程<br>旅行結束後，在航程頁按「完成旅行」<br>幫這趟旅程畫一顆星星，收進玻璃瓶裡</div>'}
+  <div class="row" style="align-items:flex-end;justify-content:space-between">
+    <div><p class="eyebrow" style="color:var(--purple)">STAR VIALS</p><h1>許願小瓶</h1></div>
+    <div><b class="mono" style="font-size:30px;color:var(--gold)">${all.length}</b><span class="sub"> 瓶回憶</span></div>
+  </div>
+  <div class="row" style="flex-wrap:wrap;gap:8px">${chip('all', '全部')}${years.map(y => chip(y, y)).join('')}</div>
+  <div style="margin:0 -22px">${vialsHtml(list, { sel: cur?.id })}</div>
+  ${cur ? `<div class="card row" style="border-color:${esc(tripColor(cur))};gap:14px">
+    <img src="${esc(cur.star.thumb)}" alt="" width="52" height="52" style="width:52px;height:52px;flex-shrink:0">
+    <div class="grow"><div class="mono" style="font-size:13px;color:${esc(tripColor(cur))};letter-spacing:1px">${esc(cur.from_code)} → ${esc(cur.to_code)}</div>
+      <div style="font-size:18px;font-weight:700">${esc(cur.name)}</div>
+      <div class="sub" style="font-size:12px">${fmtRange(cur.start_date, cur.end_date)}・${cur.trip_members.length} 位船員</div></div>
+    <button class="chip" data-trip="${cur.id}" style="cursor:pointer;min-height:36px;background:${esc(tripColor(cur))};color:var(--ink);border:none;font-weight:700">打開瓶子</button>
+  </div>` : ''}
+  <div class="grid3">
+    <div class="card" style="text-align:center;padding:12px 8px"><b class="mono" style="font-size:24px;color:var(--gold)">${cities}</b><div class="sub" style="font-size:12px">個城市</div></div>
+    <div class="card" style="text-align:center;padding:12px 8px"><b class="mono" style="font-size:24px;color:var(--mint)">${mates}</b><div class="sub" style="font-size:12px">位旅伴</div></div>
+    <div class="card" style="text-align:center;padding:12px 8px"><b class="mono" style="font-size:24px;color:#F5A3C7">${days}</b><div class="sub" style="font-size:12px">天旅程</div></div>
+  </div>
+  ${tiltNeedsPermission && !store.get('st.tilt') && !reduceMotion ? '<button class="btn sec small" id="tiltBtn">開啟傾斜效果：傾斜手機，小瓶會跟著擺</button>' : ''}
+  <p class="sub" style="text-align:center;font-size:12px">點小瓶看回憶・左右滑動瀏覽</p>
 </section>`;
 };
 
-screens.bank.mount = () => {
+screens.bank.mount = ({ year = 'all' } = {}) => {
+  const box = $('.vials-scroll');
+  if (box && state.bankScroll != null) box.scrollLeft = state.bankScroll;
+  if (box) box.addEventListener('scroll', () => { state.bankScroll = box.scrollLeft; }, { passive: true });
+  $app.querySelectorAll('[data-year]').forEach(b => b.onclick = () => { state.bankScroll = 0; go('bank', { year: b.dataset.year }); });
+  $app.querySelectorAll('.vial').forEach(v => v.addEventListener('click', () => go('bank', { year, sel: v.dataset.id }, { quiet: true })));
   const b = $('#tiltBtn');
   if (b) b.onclick = async () => { if (await enableTilt()) { b.remove(); toast('傾斜手機看看吧！'); } else toast('沒有取得權限，可以到設定裡允許「動作與方向」'); };
 };
@@ -788,76 +844,64 @@ function saveIdImage(code) {
   });
 }
 
-// ===== 瓶子裡的星星：跟著手機傾斜的物理模擬 =====
-// 座標都是瓶子 SVG 的座標（寬 200、高 240）；瓶身內部用圓角矩形近似
+// ===== 許願小瓶的擺動：每個瓶子是一個擺錘 =====
+// 靜止時有微風般的輕晃；左右捲動時依捲動的加速度甩動；相鄰兩瓶太靠近時互相擋開，不會穿透
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const tiltNeedsPermission = typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';
-const JAR = { cx: 100, cy: 138, hx: 74, hy: 80, r: 28 };   // 瓶身內部：x 26～174、y 58～218
-const STAR_R = 13, GRAVITY = 1100;
-const sim = new Map();                 // 每顆星星（依航程 id）的位置、速度、角度；切換頁面也保留
-const grav = { x: 0, y: 1 };           // 重力方向（還沒有手機角度時固定朝下）
-let tiltOn = false, physOn = false, lastT = 0;
+const VIAL_G = 1800, VIAL_DAMP = 1.1, VIAL_MAX = 0.62;   // 重力、阻尼、最大擺角（約 35 度）
+const vialState = new Map();          // 每個小瓶的角度與角速度（依航程 id），切換頁面也保留
+const grav = { x: 0 };                // 手機左右傾斜造成的重力偏移
+let tiltOn = false, swayOn = false, lastT = 0;
 function onOrient(e) {
-  if (e.beta == null) return;
-  const b = e.beta * Math.PI / 180, g = (e.gamma || 0) * Math.PI / 180;
-  grav.x = Math.sin(g) * Math.cos(b);   // 左右傾斜：往低的一邊
-  grav.y = Math.sin(b);                 // 直立時朝下，倒過來就朝上
+  if (e.gamma == null) return;
+  grav.x = Math.sin((e.gamma || 0) * Math.PI / 180);
 }
-// 圓角矩形的距離場：內部為負值
-function jarDist(x, y) {
-  const qx = Math.abs(x - JAR.cx) - (JAR.hx - JAR.r), qy = Math.abs(y - JAR.cy) - (JAR.hy - JAR.r);
-  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - JAR.r;
-}
-// 先移動、再把重疊和穿出瓶壁的位置修正回來，最後用實際移動距離算出速度：堆疊時會自然靜止，不會抖動
-function step(bodies, dt) {
-  for (const b of bodies) {
-    b.px = b.x; b.py = b.y;
-    b.vx += grav.x * GRAVITY * dt; b.vy += grav.y * GRAVITY * dt;
-    b.x += b.vx * dt; b.y += b.vy * dt;
+// 單純的物理計算（也拿來做測試）：els 依 x 排序，每個 { x, a, w, ph }
+function swayStep(els, dt, t, L, D, scrollAcc) {
+  const eq = -Math.asin(Math.max(-1, Math.min(1, grav.x))) * 0.7;   // 傾斜手機時往低的一側垂
+  for (const v of els) {
+    const breeze = 0.7 * Math.sin(t * (0.9 + v.ph * 0.4) + v.ph * 6);
+    const alpha = -(VIAL_G / L) * Math.sin(v.a - eq) - VIAL_DAMP * v.w + breeze - (scrollAcc / L) * 0.28;
+    v.w += alpha * dt; v.a += v.w * dt;
+    if (Math.abs(v.a) > VIAL_MAX) { v.a = Math.sign(v.a) * VIAL_MAX; v.w *= -0.3; }
   }
-  for (let it = 0; it < 4; it++) {
-    // 星星互相不重疊
-    for (let i = 0; i < bodies.length; i++) for (let j = i + 1; j < bodies.length; j++) {
-      const a = bodies[i], c = bodies[j], dx = c.x - a.x, dy = c.y - a.y, d = Math.hypot(dx, dy) || 0.01, min = STAR_R * 2;
-      if (d >= min) continue;
-      const nx = dx / d, ny = dy / d, push = (min - d) / 2;
-      a.x -= nx * push; a.y -= ny * push; c.x += nx * push; c.y += ny * push;
-    }
-    // 不穿出瓶壁
-    for (const b of bodies) {
-      const d = jarDist(b.x, b.y);
-      if (d <= -STAR_R) { b.touch = null; continue; }
-      const e = 0.5, nx = jarDist(b.x + e, b.y) - jarDist(b.x - e, b.y), ny = jarDist(b.x, b.y + e) - jarDist(b.x, b.y - e);
-      const len = Math.hypot(nx, ny) || 1;
-      b.touch = { x: nx / len, y: ny / len };
-      b.x -= b.touch.x * (d + STAR_R); b.y -= b.touch.y * (d + STAR_R);
-    }
-  }
-  for (const b of bodies) {
-    b.vx = (b.x - b.px) / dt * 0.998; b.vy = (b.y - b.py) / dt * 0.998;
-    // 貼著瓶壁滑動時跟著滾動旋轉；在空中慢慢停止旋轉
-    if (b.touch) b.w = (b.vx * -b.touch.y + b.vy * b.touch.x) / STAR_R; else b.w *= 0.98;
-    b.a += b.w * dt * 57.3;
+  // 相鄰兩瓶：瓶身中心水平距離小於 D 就推開，並交換一部分速度（像輕輕撞到）
+  for (let it = 0; it < 3; it++) for (let i = 0; i + 1 < els.length; i++) {
+    const p = els[i], q = els[i + 1];
+    const px = p.x - L * Math.sin(p.a), qx = q.x - L * Math.sin(q.a), gap = qx - px;
+    if (gap >= D) continue;
+    const fix = (D - gap) / 2 / L;
+    p.a += fix; q.a -= fix;
+    const up = -L * Math.cos(p.a) * p.w, uq = -L * Math.cos(q.a) * q.w;   // 瓶身的水平速度
+    if (up > uq) { const avg = (p.w + q.w) / 2, rel = (p.w - q.w) / 2; p.w = avg - rel * 0.35; q.w = avg + rel * 0.35; }
   }
 }
-function physLoop(t) {
+function swayLoop(t) {
   const dt = Math.min(1 / 30, lastT ? (t - lastT) / 1000 : 0); lastT = t;
-  const els = document.querySelectorAll('.jar .js');
-  if (els.length && dt > 0) {
-    const bodies = [...els].map(el => {
-      let b = sim.get(el.dataset.id);
-      if (!b) { b = { x: +el.dataset.x, y: +el.dataset.y, a: +el.dataset.a, vx: 0, vy: 0, w: 0 }; sim.set(el.dataset.id, b); }
-      b.el = el; return b;
+  document.querySelectorAll('.vials').forEach(box => {
+    const sc = box.querySelector('.vials-scroll');
+    const sl = sc ? sc.scrollLeft : 0;
+    if (dt > 0) {
+      const v = box._sl == null ? 0 : (sl - box._sl) / dt;
+      box._acc = box._v == null ? 0 : (v - box._v) / dt;
+      box._v = v;
+    }
+    box._sl = sl;
+    const L = +box.dataset.l, D = +box.dataset.d;
+    const els = [...box.querySelectorAll('.vial')].map(el => {
+      let st = vialState.get(el.dataset.id);
+      if (!st) { st = { a: 0, w: 0, ph: Math.random() }; vialState.set(el.dataset.id, st); }
+      st.x = +el.dataset.x; st.el = el; return st;
     });
-    step(bodies, dt / 2); step(bodies, dt / 2);
-    for (const b of bodies) b.el.setAttribute('transform', `translate(${b.x.toFixed(1)} ${b.y.toFixed(1)}) rotate(${b.a.toFixed(1)})`);
-  }
-  requestAnimationFrame(physLoop);
+    if (dt > 0) { swayStep(els, dt / 2, t / 1000, L, D, box._acc || 0); swayStep(els, dt / 2, t / 1000, L, D, box._acc || 0); }
+    for (const st of els) st.el.setAttribute('transform', `translate(${st.x} ${st.el.dataset.y}) rotate(${(st.a * 57.3).toFixed(2)})`);
+  });
+  requestAnimationFrame(swayLoop);
 }
-function startPhysics() { if (physOn || reduceMotion) return; physOn = true; requestAnimationFrame(physLoop); }
+function startSway() { if (swayOn || reduceMotion) return; swayOn = true; requestAnimationFrame(swayLoop); }
 function startTilt() {
   if (tiltOn || reduceMotion) return;
-  tiltOn = true; addEventListener('deviceorientation', onOrient); startPhysics();
+  tiltOn = true; addEventListener('deviceorientation', onOrient); startSway();
 }
 // iPhone 要使用者按過才能取得手機角度
 async function enableTilt() {
@@ -899,7 +943,7 @@ async function afterLogin() {
   if (back) {
     session.del('st.return');
     const [kind, id] = back.split(':');
-    if (kind === 'star' && tripById(id)) { state.dropId = id; toast('任務完成！星星已收進玻璃瓶'); go('bank'); setTimeout(() => { state.dropId = null; }, 1500); return; }
+    if (kind === 'star' && tripById(id)) { state.dropId = id; state.bankScroll = 0; toast('任務完成！星星已收進玻璃瓶'); go('bank'); setTimeout(() => { state.dropId = null; }, 1500); return; }
     if (kind === 'open' && tripById(id)) return go('trip', { id });
   }
   go('home');
@@ -913,8 +957,8 @@ $nav.addEventListener('click', e => {
 });
 
 // ===== 啟動 =====
-// 物理模擬一開始就跑（重力朝下，星星會自然堆在瓶底）；Android 直接接上手機角度，iPhone 允許過一次後，之後點一下畫面就自動接上
-startPhysics();
+// 小瓶擺動一開始就跑；Android 直接接上手機角度，iPhone 允許過一次後，之後點一下畫面就自動接上
+startSway();
 if (!tiltNeedsPermission) startTilt();
 else if (store.get('st.tilt')) document.addEventListener('click', () => enableTilt(), { once: true });
 
