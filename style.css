@@ -11,8 +11,7 @@ body{background-image:radial-gradient(1.5px 1.5px at 50px 70px,#fff,transparent)
 button,input{font-family:inherit;font-size:16px}
 a{color:var(--gold)}
 /* 裝飾（例如右上角的行星）可以超出畫面，但要裁掉，整頁才不會被左右拖動 */
-html,body{overflow-x:hidden}
-#app{max-width:480px;margin:0 auto;min-height:100vh;padding:26px 22px calc(120px + var(--safe-b));position:relative;overflow-x:clip}
+#app{max-width:480px;margin:0 auto;min-height:100vh;padding:26px 22px calc(120px + var(--safe-b));position:relative;overflow-x:hidden;overflow-x:clip}
 #app.no-nav{padding-bottom:30px}
 .screen{display:flex;flex-direction:column;gap:14px;min-height:calc(100vh - 150px)}
 .no-nav .screen{min-height:calc(100vh - 56px)}
