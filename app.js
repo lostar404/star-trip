@@ -12,7 +12,7 @@ const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading', 'p
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
-const state = { user: null, profile: null, trips: [], screen: null, cleanup: null, dropId: null };
+const state = { user: null, profile: null, trips: [], screen: null, cleanup: null, dropId: null, items: {}, chan: null, tripView: null };
 
 // ===== 小工具 =====
 // 給使用者看的提示（直接顯示訊息內容）
@@ -160,7 +160,7 @@ async function loadProfile() {
 }
 async function loadTrips() {
   const { data, error } = await sb.from('trips')
-    .select('id,name,from_code,to_code,start_date,end_date,color,owner_id,created_at,trip_members(role,user_id,joined_at,profiles(nickname,color))')
+    .select('*,trip_members(role,user_id,joined_at,profiles(nickname,color))')
     .order('created_at', { ascending: false });
   if (error) throw error;
   state.trips = data || [];
@@ -451,42 +451,75 @@ screens.notices = () => {
 };
 screens.notices.mount = () => { store.set('st.noticeSeen.' + state.user.id, new Date().toISOString()); };
 
-screens.newTrip = () => `
+// 建立／編輯航程共用的表單
+function tripFormHtml(t, { title, eyebrow, submit, back }) {
+  const v = t || { name: '', from_code: 'TPE', to_code: '', start_date: '', end_date: '', color: TRIP_COLORS[0], day_count: 1 };
+  return `
 <section class="screen">
-  <div>${backBtn('home')}</div>
-  <p class="eyebrow">NEW MISSION</p>
-  <h1>建立新航程</h1>
-  <div><label for="tName">航程名稱</label><input id="tName" class="input" maxlength="40" placeholder="例如：首爾吃吃喝喝"></div>
+  <div>${backBtn(back)}</div>
+  <p class="eyebrow">${eyebrow}</p>
+  <h1>${title}</h1>
+  <div><label for="tName">航程名稱</label><input id="tName" class="input" maxlength="40" placeholder="例如：首爾吃吃喝喝" value="${esc(v.name)}"></div>
   <div class="row">
-    <div class="grow"><label for="tFrom">出發地代碼</label><input id="tFrom" class="input mono" maxlength="3" value="TPE" autocapitalize="characters" style="letter-spacing:2px;font-weight:700"></div>
-    <div class="grow"><label for="tTo">目的地代碼</label><input id="tTo" class="input mono" maxlength="3" placeholder="ICN" autocapitalize="characters" style="letter-spacing:2px;font-weight:700"></div>
+    <div class="grow"><label for="tFrom">出發地代碼</label><input id="tFrom" class="input mono" maxlength="3" value="${esc(v.from_code)}" autocapitalize="characters" style="letter-spacing:2px;font-weight:700"></div>
+    <div class="grow"><label for="tTo">目的地代碼</label><input id="tTo" class="input mono" maxlength="3" placeholder="ICN" value="${esc(v.to_code)}" autocapitalize="characters" style="letter-spacing:2px;font-weight:700"></div>
   </div>
   <div class="row">
-    <div class="grow"><label for="tStart">出發日（選填）</label><input id="tStart" class="input" type="date"></div>
-    <div class="grow"><label for="tEnd">回程日（選填）</label><input id="tEnd" class="input" type="date"></div>
+    <div class="grow"><label for="tStart">出發日（選填）</label><input id="tStart" class="input" type="date" value="${esc(v.start_date || '')}"></div>
+    <div class="grow"><label for="tEnd">回程日（選填）</label><input id="tEnd" class="input" type="date" value="${esc(v.end_date || '')}"></div>
   </div>
-  <div><label>機票星球顏色</label><div class="swatches">${TRIP_COLORS.map((c, k) => `<button class="swatch" data-color="${c}" aria-label="顏色 ${k + 1}" aria-pressed="${k === 0}" style="background:${c}"></button>`).join('')}</div></div>
+  <div id="dayCountRow"><label for="tDays">天數（沒有填日期時使用）</label><input id="tDays" class="input" type="number" inputmode="numeric" min="1" max="60" value="${v.day_count || 1}"></div>
+  <div><label>機票星球顏色</label><div class="swatches">${TRIP_COLORS.map((c, k) => `<button class="swatch" data-color="${c}" aria-label="顏色 ${k + 1}" aria-pressed="${c === v.color || (!TRIP_COLORS.includes(v.color) && k === 0)}" style="background:${c}"></button>`).join('')}</div></div>
   <p class="err"></p>
   <div class="spacer"></div>
-  <button class="btn" id="goBtn">建立並產生邀請碼</button>
+  <button class="btn" id="goBtn">${submit}</button>
 </section>`;
-screens.newTrip.mount = () => {
-  let color = TRIP_COLORS[0];
+}
+// 掛上表單的互動，送出時把整理好的資料交給 onSubmit
+function mountTripForm(initialColor, onSubmit) {
+  let color = TRIP_COLORS.includes(initialColor) ? initialColor : TRIP_COLORS[0];
   $app.querySelectorAll('.swatch').forEach(b => b.onclick = () => {
     color = b.dataset.color;
     $app.querySelectorAll('.swatch').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
   ['#tFrom', '#tTo'].forEach(s => { const i = $(s); i.oninput = () => { i.value = i.value.toUpperCase().replace(/[^A-Z]/g, ''); }; });
+  const syncDays = () => { $('#dayCountRow').hidden = !!($('#tStart').value && $('#tEnd').value); };
+  $('#tStart').onchange = $('#tEnd').onchange = syncDays; syncDays();
   $('#goBtn').onclick = e => busy(e.currentTarget, async () => {
     const name = $('#tName').value.trim(), from = $('#tFrom').value, to = $('#tTo').value;
     const start = $('#tStart').value || null, end = $('#tEnd').value || null;
+    const days = Math.round(+$('#tDays').value || 1);
     if (!name) throw new UErr('請輸入航程名稱');
     if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw new UErr('出發地和目的地請填 3 個英文字母的代碼，例如 TPE、ICN');
     if (start && end && end < start) throw new UErr('回程日不能早於出發日');
-    const { data, error } = await sb.rpc('create_trip', { p_name: name, p_from: from, p_to: to, p_start: start, p_end: end, p_color: color });
+    if (start && end && (new Date(end) - new Date(start)) / 86400000 + 1 > 60) throw new UErr('一趟航程最多 60 天');
+    if (days < 1 || days > 60) throw new UErr('天數請填 1 到 60');
+    await onSubmit({ name, from, to, start, end, days, color });
+  });
+}
+screens.newTrip = () => tripFormHtml(null, { title: '建立新航程', eyebrow: 'NEW MISSION', submit: '建立並產生邀請碼', back: 'home' });
+screens.newTrip.mount = () => mountTripForm(TRIP_COLORS[0], async v => {
+  const { data, error } = await sb.rpc('create_trip', { p_name: v.name, p_from: v.from, p_to: v.to, p_start: v.start, p_end: v.end, p_color: v.color });
+  if (error) throw error;
+  const id = data[0].trip_id;
+  if (!(v.start && v.end) && v.days !== 1) await sb.from('trips').update({ day_count: v.days }).eq('id', id);
+  await loadTrips();
+  go('invite', { id });
+});
+screens.editTrip = ({ id }) => {
+  const t = tripById(id);
+  if (!t) return `<section class="screen">${backBtn('home')}<div class="empty">找不到這趟航程</div></section>`;
+  return tripFormHtml(t, { title: '編輯航程', eyebrow: 'EDIT MISSION', submit: '儲存變更', back: 'trip:' + id });
+};
+screens.editTrip.mount = ({ id }) => {
+  const t = tripById(id);
+  if (!t) return;
+  mountTripForm(t.color, async v => {
+    const patch = { name: v.name, from_code: v.from, to_code: v.to, start_date: v.start, end_date: v.end, color: v.color };
+    if ('day_count' in t) patch.day_count = v.start && v.end ? t.day_count : v.days;
+    const { error } = await sb.from('trips').update(patch).eq('id', id);
     if (error) throw error;
-    await loadTrips();
-    go('invite', { id: data[0].trip_id });
+    await loadTrips(); toast('航程已更新'); go('trip', { id });
   });
 };
 
@@ -561,17 +594,114 @@ screens.invite.mount = ({ id }, inv) => {
   $('#done').onclick = () => go('trip', { id });
 };
 
+// ===== 行程景點 =====
+const POS_STEP = 1024;
+const mapsUrl = it => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(it.place || it.title);
+const canEdit = t => ['owner', 'crew'].includes(myRole(t));
+async function loadItems(id) {
+  const { data, error } = await sb.from('trip_items').select('*').eq('trip_id', id).order('day').order('position');
+  if (error) throw error;
+  state.items[id] = data || [];
+}
+// 天數：有日期就用日期算，沒有就用自訂天數；有景點排在更後面的天，也一起顯示
+function tripDays(t) {
+  const byDate = t.start_date && t.end_date ? Math.round((new Date(t.end_date) - new Date(t.start_date)) / 86400000) + 1 : (t.day_count || 1);
+  const maxItem = Math.max(0, ...(state.items[t.id] || []).map(i => i.day));
+  return Math.max(1, byDate, maxItem);
+}
+function dayLabel(t, d) {
+  if (!t.start_date) return '';
+  const x = new Date(t.start_date); x.setDate(x.getDate() + d - 1);
+  return `${x.getMonth() + 1}/${x.getDate()}`;
+}
+const dayItems = (id, d) => (state.items[id] || []).filter(i => i.day === d).sort((a, b) => a.position - b.position);
+
+// ===== 底部彈出面板 =====
+function openSheet(html, mount) {
+  const el = document.createElement('div');
+  el.className = 'sheet';
+  el.innerHTML = `<div class="sheet-box" role="dialog" aria-modal="true">${html}</div>`;
+  document.body.appendChild(el);
+  const close = () => { el.remove(); flushTripRefresh(); };
+  el.addEventListener('click', e => { if (e.target === el) close(); });
+  mount?.(el, close);
+  return close;
+}
+
+// 新增／編輯景點（乘客只能看）
+function itemSheet(t, it, day) {
+  const days = tripDays(t);
+  if (!canEdit(t)) {
+    openSheet(`<p class="eyebrow">DAY ${it.day}${it.time ? '・' + esc(it.time) : ''}</p><h1 style="font-size:24px">${esc(it.title)}</h1>
+      ${it.note ? `<p class="sub" style="white-space:pre-line">${esc(it.note)}</p>` : ''}
+      <a class="btn sec" href="${mapsUrl(it)}" target="_blank" rel="noopener">在 Google Maps 開啟</a>
+      <button class="btn sec" data-close>關閉</button>`, (el, close) => { el.querySelector('[data-close]').onclick = close; });
+    return;
+  }
+  const v = it || { time: '', title: '', place: '', note: '', day };
+  openSheet(`<p class="eyebrow">${it ? 'EDIT STOP' : 'NEW STOP'}</p><h1 style="font-size:24px">${it ? '編輯景點' : '新增景點'}</h1>
+    <div><label for="iTitle">名稱</label><input id="iTitle" class="input" maxlength="60" placeholder="例如：築地場外市場" value="${esc(v.title)}"></div>
+    <div class="row">
+      <div class="grow"><label for="iTime">時間（選填）</label><input id="iTime" class="input" type="time" value="${esc(v.time || '')}"></div>
+      <div class="grow"><label for="iDay">第幾天</label><select id="iDay" class="input">${Array.from({ length: days }, (_, k) => `<option value="${k + 1}" ${k + 1 === v.day ? 'selected' : ''}>Day ${k + 1}${dayLabel(t, k + 1) ? '（' + dayLabel(t, k + 1) + '）' : ''}</option>`).join('')}</select></div>
+    </div>
+    <div><label for="iPlace">地點（選填，用來開 Google Maps）</label><input id="iPlace" class="input" maxlength="120" placeholder="沒填就用名稱搜尋" value="${esc(v.place || '')}"></div>
+    <div><label for="iNote">備註（選填）</label><textarea id="iNote" class="input" maxlength="500" rows="3" style="height:auto;padding:12px 14px;resize:none">${esc(v.note || '')}</textarea></div>
+    <p class="err" id="iErr"></p>
+    <button class="btn" id="iSave">${it ? '儲存' : '新增'}</button>
+    ${it ? '<button class="btn sec danger" id="iDel">刪除這個景點</button>' : ''}
+    <button class="btn sec" data-close>取消</button>`, (el, close) => {
+    const q = sel => el.querySelector(sel);
+    q('[data-close]').onclick = close;
+    q('#iSave').onclick = async () => {
+      const err = q('#iErr'); err.textContent = '';
+      const title = q('#iTitle').value.trim();
+      if (!title) { err.textContent = '請輸入景點名稱'; return; }
+      const d = +q('#iDay').value;
+      const row = { title, time: q('#iTime').value || null, place: q('#iPlace').value.trim() || null, note: q('#iNote').value.trim() || null, day: d, updated_at: new Date().toISOString() };
+      // 新增或換到別天：排在那一天的最後面
+      if (!it || it.day !== d) { const last = dayItems(t.id, d).filter(x => x.id !== it?.id).pop(); row.position = (last ? last.position : 0) + POS_STEP; }
+      q('#iSave').disabled = true;
+      const { error } = it ? await sb.from('trip_items').update(row).eq('id', it.id) : await sb.from('trip_items').insert({ ...row, trip_id: t.id });
+      if (error) { q('#iSave').disabled = false; err.textContent = errText(error); return; }
+      await loadItems(t.id); close();
+      go('trip', { id: t.id, tab: 'plan', day: d }, { quiet: true });
+    };
+    if (it) twoStep(q('#iDel'), '再按一次確認刪除', async () => {
+      const { error } = await sb.from('trip_items').delete().eq('id', it.id);
+      if (error) throw error;
+      await loadItems(t.id); close();
+      go('trip', { id: t.id, tab: 'plan', day: it.day }, { quiet: true });
+    });
+    if (!it) setTimeout(() => q('#iTitle').focus(), 50);
+  });
+}
+
 const ROLE = { owner: '團主', crew: '船員', passenger: '乘客' };
-screens.trip = ({ id }) => {
+screens.trip = ({ id, tab = 'plan', day = 1 }) => {
   const t = tripById(id);
   if (!t) return `<section class="screen">${backBtn('home')}<div class="empty">找不到這趟航程，可能已被刪除或你已退出</div></section>`;
-  const role = myRole(t);
+  const role = myRole(t), edit = canEdit(t), days = tripDays(t);
+  day = Math.min(Math.max(1, +day || 1), days);
+  const items = dayItems(id, day);
   const ms = [...t.trip_members].sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : 0));
-  return `
-<section class="screen">
-  <div>${backBtn(t.star ? 'bank' : 'home')}</div>
-  ${ticketHtml(t)}
-  ${t.star ? `<div class="card row"><img src="${esc(t.star.thumb)}" alt="你為這趟旅程畫的星星" width="72" height="72" style="width:72px;height:72px"><div class="grow"><b>你的星星</b><div class="sub">已收進玻璃瓶・${fmtDate(t.star.created_at.slice(0, 10))}</div></div><a class="chip" href="${paintUrl(t)}" style="text-decoration:none;color:var(--gold);border-color:var(--gold);min-height:32px">重新塗色</a></div>` : ''}
+  const tabBtn = (k, label) => `<button class="tab" data-tab="${k}" aria-pressed="${tab === k}">${label}</button>`;
+  const grip = '<span class="grip" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>';
+  const pin = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0112 2.5a7 7 0 017 7C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
+  const plan = `
+  <div class="days" role="tablist" aria-label="天數">${Array.from({ length: days }, (_, k) => `<button class="day" data-day="${k + 1}" aria-pressed="${k + 1 === day}"><b>D${k + 1}</b>${dayLabel(t, k + 1) ? `<small>${dayLabel(t, k + 1)}</small>` : ''}</button>`).join('')}</div>
+  <div class="items" id="items">
+    ${items.length ? items.map(it => `<div class="item" data-item="${it.id}" role="button" tabindex="0">
+      <span class="time">${esc(it.time || '--:--')}</span>
+      <span class="grow"><span class="ttl">${esc(it.title)}</span>${it.note ? `<span class="nt">${esc(it.note)}</span>` : ''}</span>
+      <a class="maplink" href="${mapsUrl(it)}" target="_blank" rel="noopener" aria-label="在 Google Maps 開啟 ${esc(it.title)}">${pin}</a>
+      ${edit ? grip : ''}
+    </div>`).join('') : `<div class="empty" style="padding:24px 10px">Day ${day} 還沒有安排${edit ? '<br>按下面的「＋ 新增景點」開始規劃' : ''}</div>`}
+  </div>
+  ${edit ? `<button class="btn sec" id="addItem" style="border-style:dashed">＋ 新增景點</button>${items.length > 1 || days > 1 ? '<p class="sub" style="text-align:center;font-size:12px;margin:0">長按卡片可以拖拉排序，拖到上方的天數可以換到別天</p>' : ''}` : '<p class="sub" style="text-align:center;font-size:12px;margin:0">你是乘客，可以看行程但不能修改</p>'}
+  ${!t.star ? `<a class="btn" href="${paintUrl(t)}" style="margin-top:8px">完成旅行，畫一顆星星</a>` : ''}`;
+  const crew = `
+  ${t.star ? `<div class="card row"><img src="${esc(t.star.thumb)}" alt="你為這趟旅程畫的星星" width="72" height="72" style="width:72px;height:72px"><div class="grow"><b>你的星星</b><div class="sub">已收進小瓶・${fmtDate(t.star.created_at.slice(0, 10))}</div></div><a class="chip" href="${paintUrl(t)}" style="text-decoration:none;color:var(--gold);border-color:var(--gold);min-height:32px">重新塗色</a></div>` : ''}
   <div class="card">
     <div class="row" style="justify-content:space-between;margin-bottom:4px"><b>船員名單</b>${role === 'owner' ? '<button class="chip" id="inviteBtn" style="background:transparent;color:var(--gold);border-color:var(--gold);cursor:pointer;min-height:32px">＋ 邀請朋友</button>' : ''}</div>
     ${ms.map(m => `<div class="member">${avatarHtml(m.profiles)}<span class="grow">${esc(m.profiles?.nickname)}${m.user_id === state.user.id ? '（你）' : ''}</span>
@@ -579,21 +709,47 @@ screens.trip = ({ id }) => {
         ? `<button class="chip" data-role="${m.user_id}" data-to="${m.role === 'crew' ? 'passenger' : 'crew'}" style="background:transparent;cursor:pointer;min-height:32px">${ROLE[m.role]} ⇄</button>`
         : `<span class="chip">${ROLE[m.role]}</span>`}</div>`).join('')}
   </div>
-  <div class="note">行程卡片拖拉、分帳、清單會在下一版加入。</div>
   <p class="err"></p>
-  <div class="spacer"></div>
-  ${!t.star ? `<a class="btn" href="${paintUrl(t)}">完成旅行，畫一顆星星</a>` : ''}
-  ${role === 'owner' ? '<button class="btn sec danger" id="delBtn">刪除航程</button>' : '<button class="btn sec danger" id="leaveBtn">退出航程</button>'}
+  ${role === 'owner' ? '<button class="btn sec danger" id="delBtn">刪除航程</button>' : '<button class="btn sec danger" id="leaveBtn">退出航程</button>'}`;
+  const editIcon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3"/></svg>';
+  return `
+<section class="screen">
+  <div class="row" style="justify-content:space-between">${backBtn(t.star ? 'bank' : 'home')}${edit ? `<button class="icon-btn" id="editTrip" aria-label="編輯航程">${editIcon}</button>` : ''}</div>
+  ${ticketHtml(t).replace(`<button class="ticket" data-trip="${t.id}">`, '<div class="ticket" style="cursor:default">').replace(/<\/button>$/, '</div>')}
+  <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('crew', `船員・${t.trip_members.length}`)}</div>
+  ${tab === 'plan' ? plan : crew}
 </section>`;
 };
-screens.trip.mount = ({ id }) => {
+screens.trip.load = async ({ id }) => {
+  if (!tripById(id)) await loadTrips();
+  // 第一次進入這趟航程才重新讀取；之後切換分頁、天數靠即時同步保持最新
+  if (tripById(id) && (state.chan?.id !== id || !state.items[id])) await loadItems(id);
+};
+screens.trip.mount = ({ id, tab = 'plan', day = 1 }) => {
   const t = tripById(id);
   if (!t) return;
+  day = Math.min(Math.max(1, +day || 1), tripDays(t));
+  state.tripView = { id, tab, day };
+  watchTrip(id);
+  $('#editTrip') && ($('#editTrip').onclick = () => go('editTrip', { id }));
+  $app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => go('trip', { id, tab: b.dataset.tab, day }, { quiet: true }));
+  if (tab === 'plan') {
+    $app.querySelectorAll('[data-day]').forEach(b => b.onclick = () => go('trip', { id, tab, day: +b.dataset.day }, { quiet: true }));
+    $('#addItem') && ($('#addItem').onclick = () => itemSheet(t, null, day));
+    $app.querySelectorAll('.item').forEach(el => {
+      const it = (state.items[id] || []).find(x => x.id === el.dataset.item);
+      el.addEventListener('click', e => { if (e.target.closest('.maplink') || drag.justDropped) return; itemSheet(t, it, day); });
+      el.addEventListener('keydown', e => { if (e.key === 'Enter') itemSheet(t, it, day); });
+      if (canEdit(t)) el.addEventListener('pointerdown', e => dragStart(e, el, t, day));
+    });
+    $app.querySelector('.day[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    return;
+  }
   $('#inviteBtn') && ($('#inviteBtn').onclick = () => go('invite', { id }));
   $app.querySelectorAll('[data-role]').forEach(b => b.onclick = () => busy(b, async () => {
     const { error } = await sb.from('trip_members').update({ role: b.dataset.to }).eq('trip_id', id).eq('user_id', b.dataset.role);
     if (error) throw error;
-    await loadTrips(); go('trip', { id });
+    await loadTrips(); go('trip', { id, tab: 'crew' }, { quiet: true });
   }));
   $('#delBtn') && twoStep($('#delBtn'), '再按一次：所有人的資料都會刪除', async () => {
     const { error } = await sb.from('trips').delete().eq('id', id);
@@ -606,6 +762,117 @@ screens.trip.mount = ({ id }) => {
     await loadTrips(); toast('已退出航程'); go('home');
   });
 };
+
+// ===== 長按拖拉排序（也可以拖到上方的天數，換到別天） =====
+const drag = { active: false, justDropped: false };
+document.addEventListener('touchmove', e => { if (drag.active) e.preventDefault(); }, { passive: false });
+function dragStart(e, el, t, day) {
+  if (e.target.closest('.maplink') || drag.active) return;
+  const x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
+  let timer = setTimeout(begin, 300);
+  const cancelEarly = ev => { if (ev.pointerId === pid && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) stopWait(); };
+  const stopWait = () => { clearTimeout(timer); el.removeEventListener('pointermove', cancelEarly); el.removeEventListener('pointerup', stopWait); el.removeEventListener('pointercancel', stopWait); };
+  el.addEventListener('pointermove', cancelEarly); el.addEventListener('pointerup', stopWait); el.addEventListener('pointercancel', stopWait);
+  function begin() {
+    stopWait();
+    const list = [...$app.querySelectorAll('.item')], from = list.indexOf(el);
+    const rects = list.map(x => x.getBoundingClientRect()), h = rects[from].height + 10;
+    Object.assign(drag, { active: true, el, list, from, to: from, rects, h, x: x0, y: y0, startY: y0, scroll0: window.scrollY, overDay: null, t, day });
+    try { el.setPointerCapture(pid); } catch { }
+    el.classList.add('dragging');
+    navigator.vibrate?.(15);
+    el.addEventListener('pointermove', onMove); el.addEventListener('pointerup', onUp); el.addEventListener('pointercancel', onUp);
+    requestAnimationFrame(autoScroll);
+  }
+  function onMove(ev) { if (ev.pointerId === pid) { drag.x = ev.clientX; drag.y = ev.clientY; layout(); } }
+  function onUp(ev) {
+    if (ev.pointerId !== pid) return;
+    el.removeEventListener('pointermove', onMove); el.removeEventListener('pointerup', onUp); el.removeEventListener('pointercancel', onUp);
+    drop();
+  }
+}
+function layout() {
+  const { el, list, from, rects, h } = drag;
+  const dy = drag.y - drag.startY + (window.scrollY - drag.scroll0);
+  el.style.transform = `translateY(${dy}px) scale(1.03)`;
+  // 手指移到上方的天數：換到那一天
+  const hit = document.elementFromPoint(drag.x, drag.y)?.closest?.('.day');
+  drag.overDay = hit && +hit.dataset.day !== drag.day ? +hit.dataset.day : null;
+  $app.querySelectorAll('.day').forEach(d => d.classList.toggle('drop-target', +d.dataset.day === drag.overDay));
+  // 同一天裡：依手指位置算出新的順序，其他卡片讓出位置
+  const cy = rects[from].top + rects[from].height / 2 + dy;
+  let to = 0;
+  rects.forEach((r, i) => { if (i !== from && cy > r.top + r.height / 2) to++; });
+  if (drag.overDay) to = from;
+  drag.to = to;
+  list.forEach((x, i) => {
+    if (i === from) return;
+    let shift = 0;
+    if (from < to && i > from && i <= to) shift = -h;
+    if (from > to && i >= to && i < from) shift = h;
+    x.style.transform = shift ? `translateY(${shift}px)` : '';
+  });
+}
+function autoScroll() {
+  if (!drag.active) return;
+  const vh = window.innerHeight;
+  if (drag.y > vh - 170) window.scrollBy(0, 8);
+  else if (drag.y < 90) window.scrollBy(0, -8);
+  layout();
+  requestAnimationFrame(autoScroll);
+}
+async function drop() {
+  const { el, from, to, t, day, overDay } = drag;
+  drag.active = false; drag.justDropped = true; setTimeout(() => { drag.justDropped = false; }, 350);
+  el.classList.remove('dragging');
+  $app.querySelectorAll('.item').forEach(x => { x.style.transform = ''; });
+  $app.querySelectorAll('.day').forEach(d => d.classList.remove('drop-target'));
+  const order = dayItems(t.id, day), moved = order[from];
+  let patch = null;
+  if (moved && overDay) {
+    const last = dayItems(t.id, overDay).pop();
+    patch = { day: overDay, position: (last ? last.position : 0) + POS_STEP };
+  } else if (moved && to !== from) {
+    const rest = order.filter((_, i) => i !== from), prev = rest[to - 1], next = rest[to];
+    const pos = prev && next ? (prev.position + next.position) / 2 : prev ? prev.position + POS_STEP : next ? next.position - POS_STEP : POS_STEP;
+    patch = { position: pos };
+  }
+  if (patch) {
+    Object.assign(moved, patch);   // 先更新畫面，再寫入資料庫
+    go('trip', { id: t.id, tab: 'plan', day }, { quiet: true });
+    if (overDay) toast(`已移到 Day ${overDay}`);
+    const { error } = await sb.from('trip_items').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', moved.id);
+    if (error) { toast(errText(error)); await loadItems(t.id); go('trip', { id: t.id, tab: 'plan', day }, { quiet: true }); }
+  }
+  flushTripRefresh();
+}
+
+// ===== 即時同步：朋友改了行程、航程或成員，畫面馬上更新 =====
+let refreshTimer = null, refreshPending = null;
+function watchTrip(id) {
+  if (state.chan?.id === id) return;
+  unwatchTrip();
+  const onItems = () => scheduleTripRefresh(id, false), onTrip = () => scheduleTripRefresh(id, true);
+  const ch = sb.channel('trip-' + id)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_items', filter: `trip_id=eq.${id}` }, onItems)
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'trip_items' }, onItems)   // 刪除事件不支援篩選，收到就重新讀一次
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'trips', filter: `id=eq.${id}` }, onTrip)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_members', filter: `trip_id=eq.${id}` }, onTrip)
+    .subscribe();
+  state.chan = { id, ch };
+}
+function unwatchTrip() { if (state.chan) { sb.removeChannel(state.chan.ch); state.chan = null; } }
+function scheduleTripRefresh(id, trips) {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(async () => {
+    // 正在拖拉或正在填寫時先不刷新，結束後再補上
+    if (drag.active || document.querySelector('.sheet')) { refreshPending = { id, trips: trips || refreshPending?.trips }; return; }
+    try { if (trips) await loadTrips(); await loadItems(id); } catch (e) { console.warn(e); return; }
+    const v = state.tripView;
+    if (state.screen === 'trip' && v?.id === id) go('trip', v, { quiet: true });
+  }, 300);
+}
+function flushTripRefresh() { if (refreshPending) { const p = refreshPending; refreshPending = null; scheduleTripRefresh(p.id, p.trips); } }
 
 screens.join = ({ code = '' }) => `
 <section class="screen">
@@ -920,6 +1187,8 @@ async function go(name, params = {}, opts = {}) {
     catch (e) { console.error(e); toast(errText(e)); return; }
   }
   if (state.cleanup) { try { state.cleanup(); } catch { } state.cleanup = null; }
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  if (state.chan && !(name === 'trip' && params.id === state.chan.id)) unwatchTrip();
   state.screen = name;
   $app.classList.toggle('no-nav', NO_NAV.has(name));
   $nav.hidden = NO_NAV.has(name);
