@@ -186,12 +186,14 @@ function launch() {
   $navRocket.style.opacity = '0';
   setTimeout(() => { $fly.classList.remove('go'); $navRocket.style.opacity = '1'; }, 850);
 }
+// 整個 App 在 body 裡捲動（不是整個視窗），iOS 回彈時底部選單才不會被拖走
+const $scroll = document.body;
 async function rocketHome() {
   if (launching) return;
   launching = true;
   if (state.screen === 'home') { launch(); setTimeout(() => { launching = false; }, 850); return; }
   // 把目前畫面切成左右兩半，火箭劃過後往兩邊退開
-  const y = window.scrollY;
+  const y = $scroll.scrollTop;
   const halves = ['l', 'r'].map(side => {
     const h = document.createElement('div'); h.className = 'half ' + side;
     const inner = document.createElement('div'); inner.style.top = -y + 'px';
@@ -199,7 +201,7 @@ async function rocketHome() {
     inner.appendChild(snap); h.appendChild(inner); document.body.appendChild(h);
     return h;
   });
-  window.scrollTo(0, 0);
+  $scroll.scrollTop = 0;
   await go('home', {}, { quiet: true });
   launch();
   $slice.className = 'slice go';
@@ -771,7 +773,7 @@ function dragStart(e, el, t, day) {
     stopWait();
     const list = [...$app.querySelectorAll('.item')], from = list.indexOf(el);
     const rects = list.map(x => x.getBoundingClientRect()), h = rects[from].height + 10;
-    Object.assign(drag, { active: true, el, list, from, to: from, rects, h, x: x0, y: y0, startY: y0, scroll0: window.scrollY, overDay: null, t, day });
+    Object.assign(drag, { active: true, el, list, from, to: from, rects, h, x: x0, y: y0, startY: y0, scroll0: $scroll.scrollTop, overDay: null, t, day });
     try { el.setPointerCapture(pid); } catch { }
     el.classList.add('dragging');
     navigator.vibrate?.(15);
@@ -787,7 +789,7 @@ function dragStart(e, el, t, day) {
 }
 function layout() {
   const { el, list, from, rects, h } = drag;
-  const dy = drag.y - drag.startY + (window.scrollY - drag.scroll0);
+  const dy = drag.y - drag.startY + ($scroll.scrollTop - drag.scroll0);
   el.style.transform = `translateY(${dy}px) scale(1.03)`;
   // 手指移到上方的天數：換到那一天
   const hit = document.elementFromPoint(drag.x, drag.y)?.closest?.('.day');
@@ -810,8 +812,8 @@ function layout() {
 function autoScroll() {
   if (!drag.active) return;
   const vh = window.innerHeight;
-  if (drag.y > vh - 170) window.scrollBy(0, 8);
-  else if (drag.y < 90) window.scrollBy(0, -8);
+  if (drag.y > vh - 170) $scroll.scrollTop += 8;
+  else if (drag.y < 90) $scroll.scrollTop -= 8;
   layout();
   requestAnimationFrame(autoScroll);
 }
@@ -1187,7 +1189,7 @@ async function go(name, params = {}, opts = {}) {
   $app.classList.toggle('no-nav', NO_NAV.has(name));
   $nav.hidden = NO_NAV.has(name);
   $app.innerHTML = sc(params, extra);
-  if (!opts.quiet) window.scrollTo(0, 0);
+  if (!opts.quiet) $scroll.scrollTop = 0;
   // 共用：返回鍵、機票點擊
   $app.querySelectorAll('[data-back]').forEach(b => b.onclick = () => {
     const [to, id] = b.dataset.back.split(':');
