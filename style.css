@@ -237,3 +237,6 @@ select.input{text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-r
 .food-chip{display:inline-flex;align-items:center;gap:4px;min-height:36px;padding:0 12px;border-radius:18px;border:1px solid var(--line);background:transparent;color:var(--sub);font-size:14px;cursor:pointer;font-family:inherit;text-decoration:line-through}
 .food-chip[aria-pressed="true"]{background:rgba(255,200,97,.14);border-color:var(--gold);color:var(--text);text-decoration:none}
 .food-chip.mine button{border:none;background:none;color:var(--sub2);width:24px;height:24px;margin-right:-6px;cursor:pointer}
+.wheel-go span{display:block;padding:0 6px;line-height:1.15;overflow:hidden;text-overflow:ellipsis}
+.wheel-go.big{width:116px;height:116px;margin:-58px 0 0 -58px;font-size:17px;font-family:'Noto Sans TC','Space Grotesk',sans-serif;letter-spacing:0}
+.wheel-go.big span{max-height:2.4em;word-break:break-all}

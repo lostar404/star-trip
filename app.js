@@ -445,7 +445,9 @@ function foodPool(cat) {
 }
 const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const food = { cat: store.get('st.foodCat') || 'tw', batch: null, rot: 0, spinning: false };
-function newBatch() { food.batch = shuffle(foodPool(food.cat)).slice(0, 8); }
+// 清單裡的菜全部放上輪盤（打亂順序）；12 道以內格子裡寫菜名，更多時格子只放圖示，菜名顯示在中間
+function newBatch() { food.batch = shuffle(foodPool(food.cat)); }
+const WHEEL_LABEL_MAX = 12;
 
 function wheelSvg(items) {
   const n = items.length, R = 140, C = 150;
@@ -456,13 +458,17 @@ function wheelSvg(items) {
     const [x0, y0] = pt(a0, R), [x1, y1] = pt(a1, R);
     const path = n === 1 ? `<circle cx="${C}" cy="${C}" r="${R}" fill="${SLICE_COLORS[0]}"/>`
       : `<path d="M${C} ${C}L${x0.toFixed(2)} ${y0.toFixed(2)}A${R} ${R} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}Z" fill="${SLICE_COLORS[i % SLICE_COLORS.length]}"/>`;
+    if (n > WHEEL_LABEL_MAX) {   // 格子很細：只放圖示（太多時連圖示都不放）
+      const fs = Math.min(20, (2 * Math.PI * (R - 16) / n) * 0.82);
+      return path + (fs >= 9 ? `<g transform="rotate(${mid} ${C} ${C})"><text x="${C}" y="${C - R + 10 + fs}" text-anchor="middle" font-size="${fs.toFixed(1)}">${it.emoji}</text></g>` : '');
+    }
     const label = it.name.length > 5 ? it.name.slice(0, 4) + '…' : it.name;
     return `${path}<g transform="rotate(${mid} ${C} ${C})"><text x="${C}" y="${C - R + 30}" text-anchor="middle" font-size="22">${it.emoji}</text>
       <text x="${C}" y="${C - R + 54}" text-anchor="middle" font-size="13" font-weight="700" fill="#141936" style="letter-spacing:.5px">${esc(label)}</text></g>`;
   }).join('');
   return `<svg viewBox="0 0 300 300" class="wheel-svg" role="img" aria-label="輪盤上有：${esc(items.map(i => i.name).join('、'))}">
     <g class="wheel-rot" style="transform:rotate(${food.rot}deg)">${slices}
-      ${items.map((_, i) => { const [x, y] = pt(i * 360 / n, R); return `<line x1="${C}" y1="${C}" x2="${x.toFixed(2)}" y2="${y.toFixed(2)}" stroke="#141936" stroke-opacity=".25" stroke-width="1.5"/>`; }).join('')}
+      ${n > 40 ? '' : items.map((_, i) => { const [x, y] = pt(i * 360 / n, R); return `<line x1="${C}" y1="${C}" x2="${x.toFixed(2)}" y2="${y.toFixed(2)}" stroke="#141936" stroke-opacity=".25" stroke-width="1.5"/>`; }).join('')}
     </g>
     <circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="3"/>
     ${Array.from({ length: 24 }, (_, k) => { const [x, y] = pt(k * 15, R + 5); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.6" fill="#FFF6D8" opacity="${k % 2 ? .45 : .9}"/>`; }).join('')}
@@ -481,13 +487,10 @@ screens.food = () => {
   <div class="wheel-wrap">
     <div class="wheel-pointer" aria-hidden="true"><svg width="34" height="40" viewBox="0 0 34 40"><path d="M17 38L4 10a13 13 0 1126 0z" fill="#FFC861" stroke="#141936" stroke-width="2.5" stroke-linejoin="round"/><circle cx="17" cy="13" r="5" fill="#141936"/></svg></div>
     <div id="wheel">${wheelSvg(food.batch)}</div>
-    <button class="wheel-go" id="spinBtn" aria-label="轉輪盤">GO</button>
+    <button class="wheel-go${food.batch.length > WHEEL_LABEL_MAX ? ' big' : ''}" id="spinBtn" aria-label="轉輪盤"><span id="wheelName">GO</span></button>
   </div>`}
-  <div class="row">
-    <button class="btn" id="spinBtn2" ${pool.length < 2 ? 'disabled' : ''}>轉一下</button>
-    <button class="btn sec" id="shuffleBtn" style="width:auto;padding:0 18px;white-space:nowrap;flex-shrink:0" ${pool.length < 2 ? 'disabled' : ''}>換一批</button>
-  </div>
-  <p class="sub" style="text-align:center;font-size:12px;margin:0">輪盤每次從 ${pool.length} 道裡隨機放 ${Math.min(8, pool.length)} 道，按「換一批」可以換別的</p>
+  <button class="btn" id="spinBtn2" ${pool.length < 2 ? 'disabled' : ''}>轉一下</button>
+  <p class="sub" style="text-align:center;font-size:12px;margin:0">輪盤上共有 ${pool.length} 道${pool.length > WHEEL_LABEL_MAX ? '，轉動時中間會顯示指到的菜' : ''}</p>
   <button class="btn sec" id="editFood">編輯${FOOD[food.cat].label}清單</button>
 </section>`;
 };
@@ -497,7 +500,6 @@ screens.food.mount = () => {
     food.cat = b.dataset.fcat; store.set('st.foodCat', food.cat); newBatch();
     go('food', {}, { quiet: true });
   });
-  $('#shuffleBtn') && ($('#shuffleBtn').onclick = () => { if (food.spinning) return; newBatch(); $('#wheel').innerHTML = wheelSvg(food.batch); });
   $('#spinBtn') && ($('#spinBtn').onclick = spinWheel);
   $('#spinBtn2') && ($('#spinBtn2').onclick = spinWheel);
   $('#editFood').onclick = () => foodEditSheet(food.cat);
@@ -514,7 +516,20 @@ function spinWheel() {
   $app.querySelector('.wheel-wrap').classList.add('spinning');
   g.style.transition = 'transform 4.2s cubic-bezier(.12,.68,.12,1)';
   requestAnimationFrame(() => { g.style.transform = `rotate(${food.rot}deg)`; });
+  // 轉動中：讀出輪盤目前的角度，中間顯示指針正指著的菜
+  const nameEl = $('#wheelName');
+  let last = -1;
+  const tick = () => {
+    if (!food.spinning || !document.contains(g)) return;
+    const m = new DOMMatrix(getComputedStyle(g).transform);
+    const deg = Math.atan2(m.b, m.a) * 180 / Math.PI;
+    const k = Math.floor((((-deg) % 360 + 360) % 360) / slice) % n;
+    if (k !== last) { last = k; nameEl.textContent = food.batch[k].name; }
+    requestAnimationFrame(tick);
+  };
+  if (nameEl) requestAnimationFrame(tick);
   setTimeout(() => {
+    if (nameEl) nameEl.textContent = food.batch[i].name;
     food.spinning = false;
     $app.querySelector('.wheel-wrap')?.classList.remove('spinning');
     if (state.screen !== 'food') return;   // 轉到一半離開這頁就不跳結果
