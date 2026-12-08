@@ -416,6 +416,16 @@ screens.home.mount = () => {
   $('#joinBtn').onclick = () => go('scan');
 };
 
+// 回憶錄、美食輪盤：選單先放上，功能之後做
+const soonScreen = (eyebrow, title, lines) => `
+<section class="screen">
+  <p class="eyebrow">${eyebrow}</p>
+  <h1>${title}</h1>
+  <div class="empty">${lines}<br><br><span class="chip" style="color:var(--gold);border-color:var(--gold)">即將推出</span></div>
+</section>`;
+screens.memoir = () => soonScreen('MEMOIR', '旅行回憶錄', '把每趟旅程的照片和心得<br>整理成可以分享的回憶錄和影片');
+screens.food = () => soonScreen('FOOD ROULETTE', '美食輪盤', '不知道吃什麼？<br>把口袋名單放進星球輪盤，轉一下就決定');
+
 // 通知：別人加入了我參加的航程（依加入時間判斷是否未讀）
 function notices() {
   if (!state.user) return [];
@@ -1520,6 +1530,7 @@ async function go(name, params = {}, opts = {}) {
   state.screen = name;
   $app.classList.toggle('no-nav', NO_NAV.has(name));
   $nav.hidden = NO_NAV.has(name);
+  $nav.querySelectorAll('[data-go]').forEach(b => b.toggleAttribute('aria-current', b.dataset.go === name && name !== 'home'));
   $app.innerHTML = sc(params, extra);
   if (!opts.quiet) $scroll.scrollTop = 0;
   // 共用：返回鍵、機票點擊
@@ -1548,6 +1559,8 @@ async function afterLogin() {
 
 $nav.addEventListener('click', e => {
   const b = e.target.closest('[data-go]');
+  const soon = e.target.closest('[data-soon]');
+  if (soon) { toast(`「${soon.dataset.soon}」功能即將推出`); return; }
   if (!b) return;
   if (b.dataset.go === 'home') rocketHome();
   else go(b.dataset.go);

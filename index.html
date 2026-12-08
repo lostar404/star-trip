@@ -12,19 +12,21 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap">
-<link rel="stylesheet" href="style.css?v=31">
+<link rel="stylesheet" href="style.css?v=33">
 </head>
 <body>
 <div id="app" aria-live="polite"></div>
 <nav id="nav" class="nav" aria-label="主選單" hidden>
-  <button class="nav-btn" data-go="bank" aria-label="許願小瓶">
-    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(12 12 12.5)"><path d="M12 1v3"/><rect x="9.4" y="4" width="5.2" height="2.6" rx=".7"/><path d="M10.3 6.6v2.1l-2.8 2.9a4.4 4.4 0 00-1.2 3V18a3.5 3.5 0 003.5 3.5h4.4a3.5 3.5 0 003.5-3.5v-3.4a4.4 4.4 0 00-1.2-3l-2.8-2.9V6.6"/><path d="M12.00 13.70L12.62 15.25L14.28 15.36L13.00 16.42L13.41 18.04L12.00 17.15L10.59 18.04L11.00 16.42L9.72 15.36L11.38 15.25Z" fill="currentColor" stroke="none"/></g></svg>
-  </button>
+  <button class="nav-btn" data-go="bank" aria-label="許願小瓶"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(12 12 12.5)"><path d="M12 1v3"/><rect x="9.4" y="4" width="5.2" height="2.6" rx=".7"/><path d="M10.3 6.6v2.1l-2.8 2.9a4.4 4.4 0 00-1.2 3V18a3.5 3.5 0 003.5 3.5h4.4a3.5 3.5 0 003.5-3.5v-3.4a4.4 4.4 0 00-1.2-3l-2.8-2.9V6.6"/><path d="M12.00 13.70L12.62 15.25L14.28 15.36L13.00 16.42L13.41 18.04L12.00 17.15L10.59 18.04L11.00 16.42L9.72 15.36L11.38 15.25Z" fill="currentColor" stroke="none"/></g></svg><span>許願小瓶</span></button>
+  <button class="nav-btn" data-go="memoir" aria-label="回憶錄"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C10 5 7 4.6 3.5 5v13c3.5-.4 6.5 0 8.5 1.5 2-1.5 5-1.9 8.5-1.5V5C17 4.6 14 5 12 6.5zM12 6.5V19.5"/><path d="M16.5 8.6v2.6M15.2 9.9h2.6" stroke-width="1.4"/></svg><span>回憶錄</span></button>
+  <span class="nav-gap" aria-hidden="true"></span>
+  <button class="nav-btn" data-go="food" aria-label="美食輪盤"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 6v15M5.5 9.75l13 7.5M5.5 17.25l13-7.5" stroke-width="1.3"/><circle cx="12" cy="13.5" r="2.2" fill="var(--card,#161C3A)"/><path d="M10.2 2.5h3.6L12 5z" fill="currentColor"/></svg><span>美食輪盤</span></button>
+  <button class="nav-btn" data-soon="即拍" aria-label="即拍"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="3"/><path d="M8.5 7l1.4-2.4h4.2L15.5 7"/><circle cx="12" cy="13.5" r="3.4"/><path d="M18 9.6h.01"/></svg><span>即拍</span></button>
   <button class="nav-rocket" data-go="home" aria-label="回首頁"><img src="rocket.png" alt="" id="navRocket"></button>
 </nav>
 <img src="rocket.png" alt="" class="fly-rocket" id="flyRocket" aria-hidden="true">
 <div class="slice" id="slice" aria-hidden="true"></div>
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=32"></script>
+<script type="module" src="app.js?v=33"></script>
 </body>
 </html>
