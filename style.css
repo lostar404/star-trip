@@ -197,3 +197,25 @@ select.input{text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-r
 .time-wrap{position:relative}
 .time-wrap .input{padding-right:40px}
 .time-clear{position:absolute;right:6px;top:50%;margin-top:-16px;width:32px;height:32px;border:none;border-radius:50%;background:rgba(255,255,255,.08);color:var(--sub2);font-size:12px;cursor:pointer}
+/* 選單圖示動態：切換到該頁時播放 */
+.nav-btn svg *{transform-box:view-box}
+.bk-closed{transform-origin:5px 12px;transition:transform .25s ease-in,opacity .2s}
+.bk-open{opacity:0;transform:scaleX(.15);transform-origin:12px 12px;transition:transform .35s cubic-bezier(.3,1.4,.6,1) .12s,opacity .15s .12s}
+.nav-btn[aria-current] .bk-closed{transform:scaleX(0);opacity:0;transition:transform .2s ease-in,opacity .15s .1s}
+.nav-btn[aria-current] .bk-open{opacity:1;transform:none}
+.nav-btn[aria-current] .bk-spark{animation:navTwinkle .5s .4s}
+.wh-spin{transform-origin:12px 13.5px}
+.nav-btn[aria-current] .wh-spin{animation:navSpin 1s cubic-bezier(.15,.75,.25,1)}
+.vl-swing{transform-origin:12px 1px}
+.nav-btn[aria-current] .vl-swing{animation:navSwing 1.3s ease-out}
+.vl-star{transform-origin:12px 16px}
+.nav-btn[aria-current] .vl-star{animation:navTwinkle .5s .35s}
+.cam-lens{transform-origin:12px 13.5px}
+.nav-btn.snap .cam-lens{animation:navShutter .35s ease-in-out}
+.nav-btn.snap{animation:navFlash .35s}
+@keyframes navSpin{to{transform:rotate(540deg)}}
+@keyframes navSwing{0%{transform:rotate(0)}20%{transform:rotate(-20deg)}45%{transform:rotate(13deg)}65%{transform:rotate(-7deg)}82%{transform:rotate(3deg)}100%{transform:rotate(0)}}
+@keyframes navTwinkle{50%{transform:scale(1.7);opacity:.6}}
+@keyframes navShutter{50%{transform:scale(.25)}}
+@keyframes navFlash{30%{color:#fff;filter:drop-shadow(0 0 6px rgba(255,255,255,.8))}}
+@media (prefers-reduced-motion:reduce){.nav-btn svg *{animation:none !important;transition:none !important}}

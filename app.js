@@ -1560,7 +1560,7 @@ async function afterLogin() {
 $nav.addEventListener('click', e => {
   const b = e.target.closest('[data-go]');
   const soon = e.target.closest('[data-soon]');
-  if (soon) { toast(`「${soon.dataset.soon}」功能即將推出`); return; }
+  if (soon) { soon.classList.remove('snap'); void soon.offsetWidth; soon.classList.add('snap'); toast(`「${soon.dataset.soon}」功能即將推出`); return; }
   if (!b) return;
   if (b.dataset.go === 'home') rocketHome();
   else go(b.dataset.go);
