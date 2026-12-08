@@ -154,3 +154,17 @@ select.input{appearance:none;-webkit-appearance:none}
 .cmt{display:flex;gap:10px;align-items:flex-start;font-size:14px;overflow-wrap:anywhere}
 .cmt-del{border:none;background:none;color:var(--sub);width:32px;height:32px;cursor:pointer;flex-shrink:0}
 .mem-badge{font-size:12px;color:var(--sub2);flex-shrink:0}
+/* 日期區間選擇 */
+.date-field{text-align:left;color:var(--text);cursor:pointer;font-size:16px}
+.date-field.empty-val{color:var(--sub)}
+.cal{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:10px 10px 14px}
+.cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-family:'Space Grotesk','Noto Sans TC',sans-serif}
+.cal-head .icon-btn{font-size:22px}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);row-gap:4px}
+.cal-wk span{text-align:center;font-size:12px;color:var(--sub);padding:4px 0}
+.cal-d{height:42px;border:none;background:transparent;color:var(--text);font-size:15px;cursor:pointer;font-family:inherit}
+.cal-d.today{color:var(--gold);font-weight:700}
+.cal-d.in-range{background:rgba(255,200,97,.18)}
+.cal-d.sel-a,.cal-d.sel-b{background:var(--gold);color:var(--ink);font-weight:700}
+.cal-d.sel-a{border-radius:21px 0 0 21px}.cal-d.sel-b{border-radius:0 21px 21px 0}
+.cal-d.sel-a.sel-b,.cal-d.sel-a:not(:has(~ .in-range,~ .sel-b)){border-radius:21px}

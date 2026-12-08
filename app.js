@@ -447,6 +447,53 @@ screens.notices = () => {
 };
 screens.notices.mount = () => { store.set('st.noticeSeen.' + state.user.id, new Date().toISOString()); };
 
+// ===== 日期區間選擇：在同一個月曆上先點出發日、再點回程日 =====
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const daysBetween = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000) + 1;
+function rangePicker(start, end, onDone) {
+  let a = start || '', b = end || '';
+  let view = parseYmd(a || ymd(new Date())); view.setDate(1);
+  const today = ymd(new Date());
+  openSheet(`<p class="eyebrow">TRAVEL DATES</p><h1 style="font-size:24px">選擇旅行日期</h1>
+    <p class="sub" id="rHint" style="margin:0"></p>
+    <div class="cal"><div class="cal-head"><button class="icon-btn" id="rPrev" aria-label="上個月">‹</button><b id="rMonth"></b><button class="icon-btn" id="rNext" aria-label="下個月">›</button></div>
+      <div class="cal-grid cal-wk">${'日一二三四五六'.split('').map(w => `<span>${w}</span>`).join('')}</div>
+      <div class="cal-grid" id="rGrid"></div></div>
+    <p class="err" id="rErr"></p>
+    <button class="btn" id="rOk">確定</button>
+    <button class="btn sec" id="rClear">清除日期</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    const draw = () => {
+      q('#rMonth').textContent = `${view.getFullYear()} 年 ${view.getMonth() + 1} 月`;
+      const first = view.getDay(), n = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+      let html = '<span></span>'.repeat(first);
+      for (let d = 1; d <= n; d++) {
+        const k = ymd(new Date(view.getFullYear(), view.getMonth(), d));
+        const cls = [k === a && 'sel-a', k === b && 'sel-b', a && b && k > a && k < b && 'in-range', k === today && 'today'].filter(Boolean).join(' ');
+        html += `<button class="cal-d ${cls}" data-d="${k}" aria-pressed="${k === a || k === b}">${d}</button>`;
+      }
+      q('#rGrid').innerHTML = html;
+      q('#rHint').textContent = !a ? '先點出發日' : !b ? '再點回程日' : `${a.replace(/-/g, '.')} – ${b.replace(/-/g, '.')}・共 ${daysBetween(a, b)} 天`;
+      q('#rGrid').querySelectorAll('[data-d]').forEach(x => x.onclick = () => {
+        const k = x.dataset.d; q('#rErr').textContent = '';
+        if (!a || b || k < a) { a = k; b = ''; }   // 重新開始、或點了比出發日更早的日子
+        else b = k;                                // 同一天點兩次＝當天來回
+        draw();
+      });
+    };
+    q('#rPrev').onclick = () => { view.setMonth(view.getMonth() - 1); draw(); };
+    q('#rNext').onclick = () => { view.setMonth(view.getMonth() + 1); draw(); };
+    q('#rOk').onclick = () => {
+      if (a && !b) { q('#rErr').textContent = '請再點一下回程日（當天來回就再點同一天）'; return; }
+      if (a && daysBetween(a, b) > 60) { q('#rErr').textContent = '一趟航程最多 60 天'; return; }
+      onDone(a, b); close();
+    };
+    q('#rClear').onclick = () => { onDone('', ''); close(); };
+    draw();
+  });
+}
+
 // 建立／編輯航程共用的表單
 function tripFormHtml(t, { title, eyebrow, submit, back }) {
   const v = t || { name: '', from_code: 'TPE', to_code: '', start_date: '', end_date: '', color: TRIP_COLORS[0], day_count: 1 };
@@ -460,10 +507,8 @@ function tripFormHtml(t, { title, eyebrow, submit, back }) {
     <div class="grow"><label for="tFrom">出發地代碼</label><input id="tFrom" class="input mono" maxlength="3" value="${esc(v.from_code)}" autocapitalize="characters" style="letter-spacing:2px;font-weight:700"></div>
     <div class="grow"><label for="tTo">目的地代碼</label><input id="tTo" class="input mono" maxlength="3" placeholder="ICN" value="${esc(v.to_code)}" autocapitalize="characters" style="letter-spacing:2px;font-weight:700"></div>
   </div>
-  <div class="row">
-    <div class="grow"><label for="tStart">出發日（選填）</label><input id="tStart" class="input" type="date" value="${esc(v.start_date || '')}"></div>
-    <div class="grow"><label for="tEnd">回程日（選填）</label><input id="tEnd" class="input" type="date" value="${esc(v.end_date || '')}"></div>
-  </div>
+  <div><label for="tDates">旅行日期（選填）</label><button id="tDates" type="button" class="input date-field"></button>
+    <input id="tStart" type="hidden" value="${esc(v.start_date || '')}"><input id="tEnd" type="hidden" value="${esc(v.end_date || '')}"></div>
   <div id="dayCountRow"><label for="tDays">天數（沒有填日期時使用）</label><input id="tDays" class="input" type="number" inputmode="numeric" min="1" max="60" value="${v.day_count || 1}"></div>
   <div><label>機票星球顏色</label><div class="swatches">${TRIP_COLORS.map((c, k) => `<button class="swatch" data-color="${c}" aria-label="顏色 ${k + 1}" aria-pressed="${c === v.color || (!TRIP_COLORS.includes(v.color) && k === 0)}" style="background:${c}"></button>`).join('')}</div></div>
   <p class="err"></p>
@@ -479,8 +524,14 @@ function mountTripForm(initialColor, onSubmit) {
     $app.querySelectorAll('.swatch').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
   ['#tFrom', '#tTo'].forEach(s => { const i = $(s); i.oninput = () => { i.value = i.value.toUpperCase().replace(/[^A-Z]/g, ''); }; });
-  const syncDays = () => { $('#dayCountRow').hidden = !!($('#tStart').value && $('#tEnd').value); };
-  $('#tStart').onchange = $('#tEnd').onchange = syncDays; syncDays();
+  const syncDays = () => {
+    const a = $('#tStart').value, b = $('#tEnd').value;
+    $('#dayCountRow').hidden = !!(a && b);
+    $('#tDates').textContent = a && b ? `${a.replace(/-/g, '.')} – ${b.slice(5).replace('-', '.')}・${daysBetween(a, b)} 天` : '點這裡選擇出發日和回程日';
+    $('#tDates').classList.toggle('empty-val', !(a && b));
+  };
+  $('#tDates').onclick = () => rangePicker($('#tStart').value, $('#tEnd').value, (a, b) => { $('#tStart').value = a; $('#tEnd').value = b; syncDays(); });
+  syncDays();
   $('#goBtn').onclick = e => busy(e.currentTarget, async () => {
     const name = $('#tName').value.trim(), from = $('#tFrom').value, to = $('#tTo').value;
     const start = $('#tStart').value || null, end = $('#tEnd').value || null;
