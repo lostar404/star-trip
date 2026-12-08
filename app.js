@@ -1610,6 +1610,15 @@ screens.guest.mount = ({ token }) => {
   $app.querySelector('.day[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   $('#gStart').onclick = () => { location.href = location.pathname; };
 };
+// 成員列放不下時，把超出的人藏起來，改顯示「…」
+function fitCrewRow() {
+  const row = $('#tripCrew'); if (!row) return;
+  const box = row.querySelector('.crew-chips'), more = row.querySelector('.crew-more'), chips = [...box.children];
+  chips.forEach(c => { c.hidden = false; }); more.hidden = true;
+  if (box.scrollWidth <= box.clientWidth + 1) return;
+  more.hidden = false;
+  for (let k = chips.length - 1; k > 0 && box.scrollWidth > box.clientWidth + 1; k--) chips[k].hidden = true;
+}
 const ROLE = { owner: '團主', crew: '船員', passenger: '乘客' };
 screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
   if (!['plan', 'memo', 'money'].includes(tab)) tab = 'plan';
@@ -1637,8 +1646,12 @@ screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
   ${!t.star ? `<a class="btn" href="${paintUrl(t)}" style="margin-top:8px">完成旅行，畫一顆星星</a>` : ''}`;
   return `
 <section class="screen">
-  <div class="row" style="justify-content:space-between">${backBtn(t.star ? 'bank' : 'home')}<button class="icon-btn" id="shareTrip" aria-label="分享給訪客">${shareIcon}</button></div>
-  ${ticketHtml(t).replace(`<button class="ticket" data-trip="${t.id}">`, `<button class="ticket" id="tripTicket" aria-label="${edit ? '編輯航程資料與船員' : '查看航程資料與船員'}">`)}
+  <div class="trip-head">${backBtn(t.star ? 'bank' : 'home')}<h1 class="trip-title">${esc(t.name)}</h1><button class="icon-btn" id="shareTrip" aria-label="分享給訪客">${shareIcon}</button></div>
+  <button class="crew-row" id="tripCrew" aria-label="${edit ? '航程設定與船員' : '航程資訊與船員'}，共 ${t.trip_members.length} 位">
+    <span class="crew-chips">${[...t.trip_members].sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : 0)).map(m => `<span class="crew-chip">${avatarHtml(m.profiles)}<span>${esc(m.profiles?.nickname)}</span></span>`).join('')}</span>
+    <span class="crew-more" hidden>…</span>
+    <svg class="crew-go" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+  </button>
   <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('memo', `紀錄${memList(id).length ? '・' + memList(id).length : ''}`)}${tabBtn('money', '帳本')}</div>
   ${tab === 'memo' ? memoTabHtml(t, focus) : tab === 'money' ? moneyTabHtml(t) : plan}
 </section>`;
@@ -1655,7 +1668,8 @@ screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
   day = Math.min(Math.max(1, +day || 1), tripDays(t));
   state.tripView = { id, tab, day, focus };
   watchTrip(id);
-  $('#tripTicket').onclick = () => go('editTrip', { id });
+  $('#tripCrew').onclick = () => go('editTrip', { id });
+  fitCrewRow(); document.fonts?.ready.then(fitCrewRow);
   $('#shareTrip').onclick = () => shareSheet(t);
   $app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => go('trip', { id, tab: b.dataset.tab, day }, { quiet: true }));
   if (tab === 'plan') {
