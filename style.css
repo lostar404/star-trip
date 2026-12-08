@@ -240,3 +240,7 @@ select.input{text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-r
 .wheel-go span{display:block;padding:0 6px;line-height:1.15;overflow:hidden;text-overflow:ellipsis}
 .wheel-go.big{width:116px;height:116px;margin:-58px 0 0 -58px;font-size:17px;font-family:'Noto Sans TC','Space Grotesk',sans-serif;letter-spacing:0}
 .wheel-go.big span{max-height:2.4em;word-break:break-all}
+.food-new-emoji{width:44px;height:52px;display:flex;align-items:center;justify-content:center;font-size:26px;flex-shrink:0}
+.emoji-pick{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;margin-top:-4px}
+.emoji-pick button{height:38px;border:1px solid transparent;border-radius:10px;background:transparent;font-size:20px;cursor:pointer;padding:0}
+.emoji-pick button[aria-pressed="true"]{border-color:var(--gold);background:rgba(255,200,97,.14)}

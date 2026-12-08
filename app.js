@@ -434,12 +434,21 @@ const FOOD = {
   mix: { label: '綜合', icon: '🌏', list: [['漢堡', '🍔'], ['美式炸雞', '🍗'], ['披薩', '🍕'], ['義大利麵', '🍝'], ['燉飯', '🍚'], ['牛排', '🥩'], ['早午餐', '🥞'], ['三明治', '🥪'], ['沙拉', '🥗'], ['墨西哥捲餅', '🌯'], ['沙威瑪', '🥙'], ['炸魚薯條', '🐟'], ['西班牙海鮮飯', '🥘'], ['泰式料理', '🌶️'], ['越南河粉', '🍜'], ['印度咖哩', '🍛'], ['海南雞飯', '🍗'], ['港式點心', '🥟'], ['麻辣燙', '🌶️'], ['小火鍋', '🍲'], ['素食', '🥦'], ['甜點下午茶', '🍰']] },
 };
 const FOOD_KEYS = ['tw', 'kr', 'jp', 'mix'];
+// 自己加的菜：依名稱猜一個圖示，猜不到用 🍽️；加入時也可以自己換
+const EMOJI_GUESS = [['麵包', '🍞'], ['吐司', '🍞'], ['章魚', '🐙'], ['蛋糕', '🍰'], ['壽司', '🍣'], ['生魚', '🐟'], ['拉麵', '🍜'], ['麵', '🍜'], ['咖哩', '🍛'], ['便當', '🍱'], ['丼', '🍱'], ['粥', '🥣'], ['湯', '🥣'], ['飯', '🍚'], ['鍋', '🍲'],
+  ['漢堡', '🍔'], ['披薩', '🍕'], ['pizza', '🍕'], ['薯條', '🍟'], ['熱狗', '🌭'], ['三明治', '🥪'], ['餃', '🥟'], ['包', '🥟'],
+  ['蝦', '🍤'], ['蟹', '🦀'], ['魚', '🐟'], ['雞', '🍗'], ['鴨', '🦆'], ['炸', '🍗'], ['烤', '🔥'], ['燒', '🔥'], ['牛', '🥩'], ['豬', '🥩'], ['肉', '🥩'],
+  ['蛋', '🍳'], ['沙拉', '🥗'], ['菜', '🥬'], ['素', '🥦'], ['咖啡', '☕'], ['茶', '🧋'], ['冰', '🍧'], ['甜', '🍰'], ['酒', '🍺'], ['串', '🍢'], ['辣', '🌶️']];
+const guessEmoji = name => (EMOJI_GUESS.find(([k]) => name.toLowerCase().includes(k)) || [, '🍽️'])[1];
+const EMOJI_PICK = ['🍽️', '🍚', '🍜', '🍲', '🍱', '🍛', '🥟', '🍣', '🍗', '🥩', '🐟', '🍤', '🍔', '🍕', '🥗', '🍳', '🍢', '🔥', '🌶️', '🍰', '🍧', '🧋', '☕', '🍺'];
+// 自己加的項目存成 { n: 名稱, e: 圖示 }；舊版只存名稱字串，讀取時一起相容
+const addItem = x => typeof x === 'string' ? { n: x, e: guessEmoji(x) } : x;
 const SLICE_COLORS = ['#FFC861', '#7FE0C4', '#B9AEFF', '#FF9E7A', '#8EC5FF', '#FF8FB1', '#C6E86B', '#9D8CFF'];
 const foodPrefs = () => store.get('st.food') || {};
 // 某個分類目前可以抽的項目：內建（扣掉關掉的）＋ 自己加的；綜合＝三國全部＋綜合自己的
 function foodPool(cat) {
   const p = foodPrefs();
-  const own = k => [...FOOD[k].list.filter(([n]) => !(p[k]?.off || []).includes(n)), ...(p[k]?.add || []).map(n => [n, '⭐'])]
+  const own = k => [...FOOD[k].list.filter(([n]) => !(p[k]?.off || []).includes(n)), ...(p[k]?.add || []).map(addItem).map(x => [x.n, x.e])]
     .map(([n, e]) => ({ name: n, emoji: e, cat: k }));
   return cat === 'mix' ? FOOD_KEYS.flatMap(own) : own(cat);
 }
@@ -551,30 +560,41 @@ function foodResult(it) {
 // 編輯清單：點一下切換要不要放進輪盤，也可以加自己的
 function foodEditSheet(cat) {
   const p = foodPrefs(), mine = p[cat] ||= { off: [], add: [] };
-  mine.off ||= []; mine.add ||= [];
+  mine.off ||= []; mine.add = (mine.add || []).map(addItem);
+  let pick = null;   // 使用者自己點選的圖示；沒點就用猜的
   const save = () => { store.set('st.food', p); };
   openSheet(`<p class="eyebrow">EDIT LIST</p><h1 style="font-size:24px">${FOOD[cat].icon} ${FOOD[cat].label}清單</h1>
     <p class="sub" style="margin:0;font-size:13px">點一下可以關掉不想抽到的；只存在這台手機上${cat === 'mix' ? '。綜合會一起抽台灣、韓國、日本的清單，這裡是綜合額外的項目' : ''}</p>
     <div class="food-chips" id="fChips"></div>
-    <div class="row"><input id="fNew" class="input grow" maxlength="12" placeholder="加入自己的，例如：巷口麵店" enterkeyhint="done"><button class="btn" id="fAdd" style="width:auto;padding:0 18px;white-space:nowrap;flex-shrink:0">加入</button></div>
+    <div class="row"><span class="food-new-emoji" id="fEmoji" aria-label="圖示">🍽️</span><input id="fNew" class="input grow" maxlength="12" placeholder="加入自己的，例如：巷口麵店" enterkeyhint="done"><button class="btn" id="fAdd" style="width:auto;padding:0 18px;white-space:nowrap;flex-shrink:0">加入</button></div>
+    <div class="emoji-pick" id="fPick" role="group" aria-label="選擇圖示">${EMOJI_PICK.map(e => `<button data-e="${e}">${e}</button>`).join('')}</div>
     <button class="btn sec" id="fReset">恢復預設清單</button>
     <button class="btn sec" data-close>完成</button>`, (el, close) => {
     const q = s => el.querySelector(s);
     const draw = () => {
       q('#fChips').innerHTML = FOOD[cat].list.map(([n, e]) => `<button class="food-chip" data-n="${esc(n)}" aria-pressed="${!mine.off.includes(n)}">${e} ${esc(n)}</button>`).join('')
-        + mine.add.map(n => `<span class="food-chip mine" aria-pressed="true">⭐ ${esc(n)}<button data-del="${esc(n)}" aria-label="刪除 ${esc(n)}">✕</button></span>`).join('');
+        + mine.add.map(x => `<span class="food-chip mine" aria-pressed="true">${x.e} ${esc(x.n)}<button data-del="${esc(x.n)}" aria-label="刪除 ${esc(x.n)}">✕</button></span>`).join('');
       q('#fChips').querySelectorAll('[data-n]').forEach(b => b.onclick = () => {
         const n = b.dataset.n; mine.off = mine.off.includes(n) ? mine.off.filter(x => x !== n) : [...mine.off, n]; save(); draw();
       });
-      q('#fChips').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { mine.add = mine.add.filter(x => x !== b.dataset.del); save(); draw(); });
+      q('#fChips').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { mine.add = mine.add.filter(x => x.n !== b.dataset.del); save(); draw(); });
     };
     draw();
     const add = () => {
       const v = q('#fNew').value.trim();
       if (!v) return;
-      if (FOOD[cat].list.some(([n]) => n === v) || mine.add.includes(v)) { toast('清單裡已經有了'); return; }
-      mine.add.push(v); save(); q('#fNew').value = ''; draw();
+      if (FOOD[cat].list.some(([n]) => n === v) || mine.add.some(x => x.n === v)) { toast('清單裡已經有了'); return; }
+      mine.add.push({ n: v, e: pick || guessEmoji(v) }); save(); q('#fNew').value = ''; pick = null; syncEmoji(); draw();
     };
+    // 輸入時自動猜圖示；點下方的圖示可以自己換
+    const syncEmoji = () => {
+      const e = pick || guessEmoji(q('#fNew').value.trim());
+      q('#fEmoji').textContent = e;
+      q('#fPick').querySelectorAll('[data-e]').forEach(b => b.setAttribute('aria-pressed', b.dataset.e === e));
+    };
+    q('#fNew').oninput = syncEmoji;
+    q('#fPick').querySelectorAll('[data-e]').forEach(b => b.onclick = () => { pick = b.dataset.e; syncEmoji(); });
+    syncEmoji();
     q('#fAdd').onclick = add;
     q('#fNew').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) add(); };
     q('#fReset').onclick = () => { mine.off = []; mine.add = []; save(); draw(); toast('已恢復預設清單'); };
