@@ -424,7 +424,149 @@ const soonScreen = (eyebrow, title, lines) => `
   <div class="empty">${lines}<br><br><span class="chip" style="color:var(--gold);border-color:var(--gold)">即將推出</span></div>
 </section>`;
 screens.memoir = () => soonScreen('MEMOIR', '旅行回憶錄', '把每趟旅程的照片和心得<br>整理成可以分享的回憶錄和影片');
-screens.food = () => soonScreen('FOOD ROULETTE', '美食輪盤', '不知道吃什麼？<br>把口袋名單放進星球輪盤，轉一下就決定');
+
+// ===== 美食輪盤 =====
+// 內建清單：[名稱, 圖示]；使用者可以關掉不想要的、加入自己的（存在這台手機上）
+const FOOD = {
+  tw: { label: '台灣', icon: '🇹🇼', list: [['滷肉飯', '🍚'], ['牛肉麵', '🍜'], ['小籠包', '🥟'], ['蚵仔煎', '🍳'], ['鹽酥雞', '🍗'], ['大雞排', '🍗'], ['臭豆腐', '🧆'], ['刈包', '🥙'], ['鍋貼', '🥟'], ['肉圓', '🍡'], ['蚵仔麵線', '🍜'], ['排骨便當', '🍱'], ['麻辣鍋', '🍲'], ['熱炒', '🥘'], ['雞肉飯', '🍚'], ['蔥抓餅', '🫓']] },
+  kr: { label: '韓國', icon: '🇰🇷', list: [['韓式烤肉', '🥩'], ['韓式炸雞', '🍗'], ['部隊鍋', '🍲'], ['石鍋拌飯', '🍚'], ['辣炒年糕', '🌶️'], ['海鮮煎餅', '🥞'], ['韓式冷麵', '🍜'], ['嫩豆腐鍋', '🍲'], ['人蔘雞湯', '🐔'], ['紫菜飯捲', '🍙'], ['炸醬麵', '🍝'], ['春川辣炒雞', '🌶️'], ['馬鈴薯排骨湯', '🥘'], ['韓式拉麵', '🍜'], ['生拌牛肉', '🥩'], ['醬蟹', '🦀']] },
+  jp: { label: '日本', icon: '🇯🇵', list: [['壽司', '🍣'], ['拉麵', '🍜'], ['烏龍麵', '🍜'], ['蕎麥麵', '🥢'], ['天婦羅', '🍤'], ['豬排丼', '🍱'], ['牛丼', '🍚'], ['燒肉', '🥩'], ['壽喜燒', '🍲'], ['大阪燒', '🥞'], ['章魚燒', '🐙'], ['咖哩飯', '🍛'], ['串燒', '🍢'], ['親子丼', '🍳'], ['鰻魚飯', '🍱'], ['居酒屋', '🏮']] },
+  mix: { label: '綜合', icon: '🌏', list: [['漢堡', '🍔'], ['披薩', '🍕'], ['義大利麵', '🍝'], ['泰式料理', '🌶️'], ['越南河粉', '🍜'], ['印度咖哩', '🍛'], ['早午餐', '🥞'], ['牛排', '🥩']] },
+};
+const FOOD_KEYS = ['tw', 'kr', 'jp', 'mix'];
+const SLICE_COLORS = ['#FFC861', '#7FE0C4', '#B9AEFF', '#FF9E7A', '#8EC5FF', '#FF8FB1', '#C6E86B', '#9D8CFF'];
+const foodPrefs = () => store.get('st.food') || {};
+// 某個分類目前可以抽的項目：內建（扣掉關掉的）＋ 自己加的；綜合＝三國全部＋綜合自己的
+function foodPool(cat) {
+  const p = foodPrefs();
+  const own = k => [...FOOD[k].list.filter(([n]) => !(p[k]?.off || []).includes(n)), ...(p[k]?.add || []).map(n => [n, '⭐'])]
+    .map(([n, e]) => ({ name: n, emoji: e, cat: k }));
+  return cat === 'mix' ? FOOD_KEYS.flatMap(own) : own(cat);
+}
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const food = { cat: store.get('st.foodCat') || 'tw', batch: null, rot: 0, spinning: false };
+function newBatch() { food.batch = shuffle(foodPool(food.cat)).slice(0, 8); }
+
+function wheelSvg(items) {
+  const n = items.length, R = 140, C = 150;
+  if (!n) return '';
+  const pt = (deg, r) => { const a = (deg - 90) * Math.PI / 180; return [C + r * Math.cos(a), C + r * Math.sin(a)]; };
+  const slices = items.map((it, i) => {
+    const a0 = i * 360 / n, a1 = (i + 1) * 360 / n, mid = (a0 + a1) / 2;
+    const [x0, y0] = pt(a0, R), [x1, y1] = pt(a1, R);
+    const path = n === 1 ? `<circle cx="${C}" cy="${C}" r="${R}" fill="${SLICE_COLORS[0]}"/>`
+      : `<path d="M${C} ${C}L${x0.toFixed(2)} ${y0.toFixed(2)}A${R} ${R} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}Z" fill="${SLICE_COLORS[i % SLICE_COLORS.length]}"/>`;
+    const label = it.name.length > 5 ? it.name.slice(0, 4) + '…' : it.name;
+    return `${path}<g transform="rotate(${mid} ${C} ${C})"><text x="${C}" y="${C - R + 30}" text-anchor="middle" font-size="22">${it.emoji}</text>
+      <text x="${C}" y="${C - R + 54}" text-anchor="middle" font-size="13" font-weight="700" fill="#141936" style="letter-spacing:.5px">${esc(label)}</text></g>`;
+  }).join('');
+  return `<svg viewBox="0 0 300 300" class="wheel-svg" role="img" aria-label="輪盤上有：${esc(items.map(i => i.name).join('、'))}">
+    <g class="wheel-rot" style="transform:rotate(${food.rot}deg)">${slices}
+      ${items.map((_, i) => { const [x, y] = pt(i * 360 / n, R); return `<line x1="${C}" y1="${C}" x2="${x.toFixed(2)}" y2="${y.toFixed(2)}" stroke="#141936" stroke-opacity=".25" stroke-width="1.5"/>`; }).join('')}
+    </g>
+    <circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="3"/>
+    ${Array.from({ length: 24 }, (_, k) => { const [x, y] = pt(k * 15, R + 5); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="1.6" fill="#FFF6D8" opacity="${k % 2 ? .45 : .9}"/>`; }).join('')}
+  </svg>`;
+}
+
+screens.food = () => {
+  if (!food.batch) newBatch();
+  const pool = foodPool(food.cat);
+  return `
+<section class="screen">
+  <p class="eyebrow">FOOD ROULETTE</p>
+  <h1>今天吃什麼？</h1>
+  <div class="tabs" role="tablist" aria-label="美食分類">${FOOD_KEYS.map(k => `<button class="tab" data-fcat="${k}" aria-pressed="${food.cat === k}">${FOOD[k].icon} ${FOOD[k].label}</button>`).join('')}</div>
+  ${pool.length < 2 ? `<div class="empty">這個分類能抽的項目不到 2 個<br>按下面的「編輯清單」加幾個吧</div>` : `
+  <div class="wheel-wrap">
+    <div class="wheel-pointer" aria-hidden="true"><svg width="34" height="40" viewBox="0 0 34 40"><path d="M17 38L4 10a13 13 0 1126 0z" fill="#FFC861" stroke="#141936" stroke-width="2.5" stroke-linejoin="round"/><circle cx="17" cy="13" r="5" fill="#141936"/></svg></div>
+    <div id="wheel">${wheelSvg(food.batch)}</div>
+    <button class="wheel-go" id="spinBtn" aria-label="轉輪盤">GO</button>
+  </div>`}
+  <div class="row">
+    <button class="btn" id="spinBtn2" ${pool.length < 2 ? 'disabled' : ''}>轉一下</button>
+    <button class="btn sec" id="shuffleBtn" style="width:auto;padding:0 18px;white-space:nowrap;flex-shrink:0" ${pool.length < 2 ? 'disabled' : ''}>換一批</button>
+  </div>
+  <p class="sub" style="text-align:center;font-size:12px;margin:0">輪盤每次從 ${pool.length} 道裡隨機放 ${Math.min(8, pool.length)} 道，按「換一批」可以換別的</p>
+  <button class="btn sec" id="editFood">編輯${FOOD[food.cat].label}清單</button>
+</section>`;
+};
+screens.food.mount = () => {
+  $app.querySelectorAll('[data-fcat]').forEach(b => b.onclick = () => {
+    if (food.spinning || b.dataset.fcat === food.cat) return;
+    food.cat = b.dataset.fcat; store.set('st.foodCat', food.cat); newBatch();
+    go('food', {}, { quiet: true });
+  });
+  $('#shuffleBtn') && ($('#shuffleBtn').onclick = () => { if (food.spinning) return; newBatch(); $('#wheel').innerHTML = wheelSvg(food.batch); });
+  $('#spinBtn') && ($('#spinBtn').onclick = spinWheel);
+  $('#spinBtn2') && ($('#spinBtn2').onclick = spinWheel);
+  $('#editFood').onclick = () => foodEditSheet(food.cat);
+};
+function spinWheel() {
+  if (food.spinning || !food.batch?.length) return;
+  const n = food.batch.length, i = Math.floor(Math.random() * n), slice = 360 / n;
+  // 讓第 i 格停在上方指針下：轉盤順時針轉到 -(第 i 格中心角)，再多轉 5～6 圈，停點在格子內稍微偏移
+  const center = (i + 0.5) * slice, jitter = (Math.random() - 0.5) * slice * 0.6;
+  const base = food.rot - (((food.rot % 360) + 360) % 360);
+  food.rot = base + 360 * (5 + Math.floor(Math.random() * 2)) + ((360 - center + jitter) % 360 + 360) % 360;
+  const g = $app.querySelector('.wheel-rot');
+  food.spinning = true;
+  $app.querySelector('.wheel-wrap').classList.add('spinning');
+  g.style.transition = 'transform 4.2s cubic-bezier(.12,.68,.12,1)';
+  requestAnimationFrame(() => { g.style.transform = `rotate(${food.rot}deg)`; });
+  setTimeout(() => {
+    food.spinning = false;
+    $app.querySelector('.wheel-wrap')?.classList.remove('spinning');
+    if (state.screen !== 'food') return;   // 轉到一半離開這頁就不跳結果
+    navigator.vibrate?.([30, 40, 30]);
+    foodResult(food.batch[i]);
+  }, 4300);
+}
+function foodResult(it) {
+  openSheet(`<div class="food-result"><div class="food-emoji">${it.emoji}</div>
+      <p class="eyebrow" style="margin:0">${FOOD[it.cat].icon} ${FOOD[it.cat].label}</p>
+      <h1 style="font-size:30px;margin:0">${esc(it.name)}</h1></div>
+    <a class="btn" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(it.name)}" target="_blank" rel="noopener">在 Google Maps 找附近的店</a>
+    <button class="btn sec" id="again">再轉一次</button>
+    <button class="btn sec" data-close>就決定是你了</button>`, (el, close) => {
+    el.querySelector('[data-close]').onclick = close;
+    el.querySelector('#again').onclick = () => { close(); spinWheel(); };
+  });
+}
+// 編輯清單：點一下切換要不要放進輪盤，也可以加自己的
+function foodEditSheet(cat) {
+  const p = foodPrefs(), mine = p[cat] ||= { off: [], add: [] };
+  mine.off ||= []; mine.add ||= [];
+  const save = () => { store.set('st.food', p); };
+  openSheet(`<p class="eyebrow">EDIT LIST</p><h1 style="font-size:24px">${FOOD[cat].icon} ${FOOD[cat].label}清單</h1>
+    <p class="sub" style="margin:0;font-size:13px">點一下可以關掉不想抽到的；只存在這台手機上${cat === 'mix' ? '。綜合會一起抽台灣、韓國、日本的清單，這裡是綜合額外的項目' : ''}</p>
+    <div class="food-chips" id="fChips"></div>
+    <div class="row"><input id="fNew" class="input grow" maxlength="12" placeholder="加入自己的，例如：巷口麵店" enterkeyhint="done"><button class="btn" id="fAdd" style="width:auto;padding:0 18px;white-space:nowrap;flex-shrink:0">加入</button></div>
+    <button class="btn sec" id="fReset">恢復預設清單</button>
+    <button class="btn sec" data-close>完成</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    const draw = () => {
+      q('#fChips').innerHTML = FOOD[cat].list.map(([n, e]) => `<button class="food-chip" data-n="${esc(n)}" aria-pressed="${!mine.off.includes(n)}">${e} ${esc(n)}</button>`).join('')
+        + mine.add.map(n => `<span class="food-chip mine" aria-pressed="true">⭐ ${esc(n)}<button data-del="${esc(n)}" aria-label="刪除 ${esc(n)}">✕</button></span>`).join('');
+      q('#fChips').querySelectorAll('[data-n]').forEach(b => b.onclick = () => {
+        const n = b.dataset.n; mine.off = mine.off.includes(n) ? mine.off.filter(x => x !== n) : [...mine.off, n]; save(); draw();
+      });
+      q('#fChips').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { mine.add = mine.add.filter(x => x !== b.dataset.del); save(); draw(); });
+    };
+    draw();
+    const add = () => {
+      const v = q('#fNew').value.trim();
+      if (!v) return;
+      if (FOOD[cat].list.some(([n]) => n === v) || mine.add.includes(v)) { toast('清單裡已經有了'); return; }
+      mine.add.push(v); save(); q('#fNew').value = ''; draw();
+    };
+    q('#fAdd').onclick = add;
+    q('#fNew').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) add(); };
+    q('#fReset').onclick = () => { mine.off = []; mine.add = []; save(); draw(); toast('已恢復預設清單'); };
+    el.onClose = () => { if (state.screen === 'food') { newBatch(); go('food', {}, { quiet: true }); } };
+    q('[data-close]').onclick = close;
+  });
+}
 
 // 通知：別人加入了我參加的航程（依加入時間判斷是否未讀）
 function notices() {
