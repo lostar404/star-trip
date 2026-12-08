@@ -286,10 +286,12 @@ select.input{text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-r
 /* 航程頁標題與成員列 */
 .trip-head{display:flex;align-items:center;gap:10px}
 .trip-title{flex:1;min-width:0;margin:0;font-size:22px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.crew-row{display:flex;align-items:center;gap:6px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px 10px 8px 8px;color:var(--text);cursor:pointer;font-family:inherit;text-align:left}
-.crew-chips{flex:1;min-width:0;display:flex;gap:6px;overflow:hidden}
-.crew-chip{display:flex;align-items:center;gap:6px;flex-shrink:0;background:rgba(255,255,255,.05);border-radius:20px;padding:3px 10px 3px 3px;font-size:13px;white-space:nowrap}
-.crew-chip .avatar{width:28px;height:28px;min-width:28px;min-height:28px;font-size:12px;border-width:0}
+.crew-row{display:flex;align-items:flex-start;gap:4px;width:100%;background:none;border:none;padding:2px 0;color:var(--text);cursor:pointer;font-family:inherit;text-align:center}
+.crew-chips{flex:1;min-width:0;display:flex;gap:10px;overflow:hidden}
+.crew-chip{display:flex;flex-direction:column;align-items:center;gap:4px;flex-shrink:0;width:52px;font-size:11px;color:var(--sub2)}
+.crew-chip>span:last-child{max-width:52px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crew-chip .avatar{width:44px;height:44px;min-width:44px;min-height:44px;font-size:17px;border-width:0}
 .crew-chip[hidden]{display:none !important}
-.crew-more{color:var(--sub2);font-weight:700;flex-shrink:0;padding:0 2px}
-.crew-go{color:var(--sub);flex-shrink:0}
+.crew-more{width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.07);color:var(--sub2);font-weight:700;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:18px}
+.crew-more[hidden]{display:none}
+.crew-go{color:var(--sub);flex-shrink:0;align-self:center;margin-top:-14px}
