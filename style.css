@@ -169,8 +169,8 @@ select.input{appearance:none;-webkit-appearance:none}
 .cal-d.sel-a{border-radius:21px 0 0 21px}.cal-d.sel-b{border-radius:0 21px 21px 0}
 .cal-d.sel-a.sel-b,.cal-d.sel-a:not(:has(~ .in-range,~ .sel-b)){border-radius:21px}
 /* 按下的觸感回饋：按住時微微縮小、變亮，放開彈回 */
-button,.btn,a.chip,[role="button"],.ticket,.cal-d,.swatch{transition:transform .12s ease,filter .12s ease,background-color .15s,color .15s,border-color .15s}
-:is(button,.btn,a.chip,label.btn):not(:disabled):not(.nav-rocket):active{transform:scale(.94);filter:brightness(1.18)}
-:is(.ticket,.card[role="button"],button.card,.item,.mem):active{transform:scale(.98);filter:brightness(1.12)}
+button,.btn,a.chip,[role="button"],.ticket,.cal-d,.swatch{transition:transform .35s cubic-bezier(.34,1.8,.64,1),filter .2s ease,background-color .15s,color .15s,border-color .15s}
+:is(button,.btn,a.chip,label.btn):not(:disabled):not(.nav-rocket):active{transform:scale(.86);filter:brightness(1.35);transition-duration:.08s}
+:is(.ticket,.card[role="button"],button.card,.item,.mem):active{transform:scale(.95);filter:brightness(1.22);transition-duration:.08s}
 .item.dragging:active{transform:none;filter:none}
 @media (prefers-reduced-motion:reduce){:is(button,.btn,a.chip,label.btn,.ticket,.card,.item,.mem):active{transform:none}}
