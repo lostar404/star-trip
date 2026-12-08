@@ -8,7 +8,7 @@ const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const DOMAINS = ['star-trip.invalid', 'star-trip.example.com'];
 const TRIP_COLORS = ['#FFC861', '#7FE0C4', '#FF9E7A', '#B9AEFF', '#8EC5FF'];
 const AVATAR_COLORS = ['#FF9E7A', '#7FE0C4', '#B9AEFF', '#8EC5FF', '#FFC861', '#F5A3C7'];
-const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading', 'profile', 'notices', 'scan']);
+const NO_NAV = new Set(['guest', 'start', 'issued', 'recover', 'setupName', 'loading', 'profile', 'notices', 'scan']);
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
@@ -1533,6 +1533,83 @@ function expenseSheet(t, e) {
   });
 }
 
+
+// ===== 訪客瀏覽連結 =====
+const shareLink = tok => `${location.origin}${location.pathname}?view=${tok}`;
+const shareIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 12v6a2 2 0 002 2h10a2 2 0 002-2v-6"/></svg>';
+function shareSheet(t) {
+  const tok = t.share_token, edit = canEdit(t);
+  openSheet(`<p class="eyebrow">GUEST LINK</p><h1 style="font-size:24px">分享給訪客</h1>
+    <p class="sub" style="margin:0;font-size:13px">拿到連結的人<b>不用登入</b>就能看這趟的<b>行程</b>，不能修改，也看不到紀錄、帳本和船員資料。</p>
+    ${tok ? `<div class="qr-box" id="sQr"></div>
+      <div class="share-link mono">${esc(shareLink(tok))}</div>
+      <div class="row"><button class="btn" id="sShare">分享</button><button class="btn sec" id="sCopy" style="width:auto;padding:0 18px;white-space:nowrap;flex-shrink:0">複製</button></div>
+      ${edit ? '<button class="btn sec" id="sRenew">重新產生連結（舊連結會失效）</button><button class="btn sec danger" id="sOff">關閉分享</button>' : ''}`
+      : edit ? '<button class="btn" id="sOn">開啟訪客連結</button>' : '<div class="empty" style="padding:16px">團主或船員還沒開啟訪客連結</div>'}
+    <p class="err" id="sErr"></p>
+    <button class="btn sec" data-close>關閉</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    q('[data-close]').onclick = close;
+    const set = async (on, btn) => {
+      btn.disabled = true;
+      const { error } = await sb.rpc('set_trip_share', { p_trip: t.id, p_on: on });
+      if (error) { btn.disabled = false; q('#sErr').textContent = /set_trip_share|schema cache|function/i.test(error.message) ? '分享功能還沒啟用：請先在 Supabase 執行 009_share.sql' : errText(error); return; }
+      await loadTrips(); close(); toast(on ? '訪客連結已開啟' : '已關閉分享'); if (on) shareSheet(tripById(t.id));
+    };
+    q('#sOn') && (q('#sOn').onclick = e => set(true, e.currentTarget));
+    q('#sRenew') && twoStep(q('#sRenew'), '再按一次：舊連結會失效', () => set(true, q('#sRenew')));
+    q('#sOff') && twoStep(q('#sOff'), '再按一次確認關閉', () => set(false, q('#sOff')));
+    if (!tok) return;
+    const link = shareLink(tok), text = `來看看「${t.name}」的行程`;
+    import('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm').then(m => {
+      const qr = m.default(0, 'M'); qr.addData(link); qr.make();
+      const box = q('#sQr'); if (box) { box.innerHTML = qr.createSvgTag(3, 0); const svg = box.querySelector('svg'); svg.setAttribute('width', '100%'); svg.setAttribute('height', '100%'); }
+    }).catch(() => q('#sQr')?.remove());
+    q('#sCopy').onclick = () => copyText(link, '訪客連結已複製');
+    q('#sShare').onclick = async () => {
+      if (navigator.share) { try { await navigator.share({ title: t.name, text, url: link }); } catch { } }
+      else copyText(link, '訪客連結已複製');
+    };
+  });
+}
+
+// 訪客頁：不用登入，只能看行程
+screens.guest = ({ token, day = 1 }) => {
+  const G = state.guest;
+  if (!G) return `<section class="screen" style="justify-content:center;text-align:center"><div class="empty">這個連結已經失效，或航程已關閉分享</div>
+    <button class="btn" id="gStart">用 STAR TRIP 規劃自己的旅程</button></section>`;
+  const t = G.trip, days = tripDays(t);
+  day = Math.min(Math.max(1, +day || 1), days);
+  const items = dayItems('guest', day);
+  return `
+<section class="screen">
+  <p class="eyebrow">GUEST VIEW・唯讀</p>
+  <div class="ticket" style="cursor:default"><span class="stripe" style="background:${esc(t.color)}"></span>
+    <span class="main"><span class="route">${esc(t.from_code)}<svg width="22" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 7h30" stroke="#9D8CFF" stroke-width="2" stroke-dasharray="3 3" stroke-linecap="round"/><circle cx="38" cy="7" r="4.5" fill="${esc(t.color)}"/></svg>${esc(t.to_code)}</span>
+      <span class="name" style="display:block">${esc(t.name)}</span><span class="date" style="display:block">${fmtRange(t.start_date, t.end_date)}</span></span>
+    <span class="stub"><span class="sub" style="font-size:12px">${t.member_count} 位船員</span></span></div>
+  <div class="days" role="tablist" aria-label="天數">${Array.from({ length: days }, (_, k) => `<button class="day" data-day="${k + 1}" aria-pressed="${k + 1 === day}"><b>D${k + 1}</b>${dayLabel(t, k + 1) ? `<small>${dayLabel(t, k + 1)}</small>` : ''}</button>`).join('')}</div>
+  <div class="items">${items.length ? items.map(it => `<div class="item" style="cursor:default">
+      <span class="time">${esc(it.time || '--:--')}</span>
+      <span class="grow"><span class="ttl">${esc(it.title)}</span>${it.note ? `<span class="nt" style="white-space:normal">${esc(it.note)}</span>` : ''}</span>
+      <a class="maplink" href="${mapsUrl(it)}" target="_blank" rel="noopener" aria-label="在 Google Maps 開啟 ${esc(it.title)}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0112 2.5a7 7 0 017 7C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></a>
+    </div>`).join('') : `<div class="empty" style="padding:24px 10px">Day ${day} 還沒有安排</div>`}</div>
+  <div class="spacer"></div>
+  <button class="btn sec" id="gStart">用 STAR TRIP 規劃自己的旅程</button>
+</section>`;
+};
+screens.guest.load = async ({ token }) => {
+  if (state.guest?.token === token) return;
+  const { data, error } = await sb.rpc('shared_trip', { p_token: token });
+  if (error || !data) { state.guest = null; return; }
+  state.guest = { token, trip: { ...data.trip, id: 'guest' } };
+  state.items.guest = data.items;
+};
+screens.guest.mount = ({ token }) => {
+  $app.querySelectorAll('[data-day]').forEach(b => b.onclick = () => go('guest', { token, day: +b.dataset.day }, { quiet: true }));
+  $app.querySelector('.day[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  $('#gStart').onclick = () => { location.href = location.pathname; };
+};
 const ROLE = { owner: '團主', crew: '船員', passenger: '乘客' };
 screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
   if (!['plan', 'memo', 'money'].includes(tab)) tab = 'plan';
@@ -1560,7 +1637,7 @@ screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
   ${!t.star ? `<a class="btn" href="${paintUrl(t)}" style="margin-top:8px">完成旅行，畫一顆星星</a>` : ''}`;
   return `
 <section class="screen">
-  <div>${backBtn(t.star ? 'bank' : 'home')}</div>
+  <div class="row" style="justify-content:space-between">${backBtn(t.star ? 'bank' : 'home')}<button class="icon-btn" id="shareTrip" aria-label="分享給訪客">${shareIcon}</button></div>
   ${ticketHtml(t).replace(`<button class="ticket" data-trip="${t.id}">`, `<button class="ticket" id="tripTicket" aria-label="${edit ? '編輯航程資料與船員' : '查看航程資料與船員'}">`)}
   <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('memo', `紀錄${memList(id).length ? '・' + memList(id).length : ''}`)}${tabBtn('money', '帳本')}</div>
   ${tab === 'memo' ? memoTabHtml(t, focus) : tab === 'money' ? moneyTabHtml(t) : plan}
@@ -1579,6 +1656,7 @@ screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
   state.tripView = { id, tab, day, focus };
   watchTrip(id);
   $('#tripTicket').onclick = () => go('editTrip', { id });
+  $('#shareTrip').onclick = () => shareSheet(t);
   $app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => go('trip', { id, tab: b.dataset.tab, day }, { quiet: true }));
   if (tab === 'plan') {
     $app.querySelectorAll('[data-day]').forEach(b => b.onclick = () => go('trip', { id, tab, day: +b.dataset.day }, { quiet: true }));
@@ -2113,6 +2191,9 @@ else if (store.get('st.tilt')) document.addEventListener('click', () => enableTi
   const st = url.searchParams.get('star'), op = url.searchParams.get('open');
   if (st) session.set('st.return', 'star:' + st); else if (op) session.set('st.return', 'open:' + op);
   if (j || st || op) { ['join', 'star', 'open'].forEach(k => url.searchParams.delete(k)); history.replaceState(null, '', url.pathname + url.search + url.hash); }
+  // 訪客連結：不用登入，直接看唯讀行程
+  const view = url.searchParams.get('view');
+  if (view) return go('guest', { token: view });
   go('loading');
   try {
     const { data } = await sb.auth.getSession();
