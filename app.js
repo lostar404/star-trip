@@ -188,6 +188,8 @@ function launch() {
 }
 // 整個 App 在 body 裡捲動（不是整個視窗），iOS 回彈時底部選單才不會被拖走
 const $scroll = document.body;
+// iOS Safari 要有觸控監聽，按鈕的按下效果（:active）才會出現
+document.addEventListener('touchstart', () => { }, { passive: true });
 async function rocketHome() {
   if (launching) return;
   launching = true;

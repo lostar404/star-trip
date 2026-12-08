@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0B1026">
 <title>星星塗色（試畫）</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&family=Space+Grotesk:wght@500;700&display=swap">
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 <style>
   html,body{overflow:hidden;height:100%}
   #stage{position:fixed;left:0;top:0;width:100%;touch-action:none;display:block}
@@ -78,6 +78,7 @@
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import { sb } from './config.js?v=12';
+document.addEventListener('touchstart', () => { }, { passive: true });   // 讓 iOS 顯示按鈕按下效果
 
 // 行程選的顏色：網址帶 ?color=7FE0C4 這種格式（正式版由 App 自動帶入），沒有就用預設的黃色
 const qColor = (new URLSearchParams(location.search).get('color') || '').replace('#', '');
