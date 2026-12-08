@@ -583,7 +583,7 @@ screens.invite = ({ id }, inv) => {
   <h1>登艦邀請函</h1>
   <p class="sub">把邀請碼或連結傳給要一起去的朋友</p>
   <div class="card gold">
-    <div class="row" style="justify-content:space-between"><span class="mono" style="font-size:18px;font-weight:700">${esc(t.from_code)} → ${esc(t.to_code)}</span><span class="sub">${esc(t.name)}</span></div>
+    <div class="row" style="justify-content:space-between"><span class="mono" style="font-size:18px;font-weight:700;white-space:nowrap;flex-shrink:0">${esc(t.from_code)} → ${esc(t.to_code)}</span><span class="sub grow" style="text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</span></div>
     <div class="digits" style="margin-top:14px" aria-label="邀請碼 ${inv.code}">${[...inv.code].map(c => `<span>${c}</span>`).join('')}</div>
     <div class="row" style="margin-top:14px;align-items:center">
       <div id="qr" role="img" aria-label="邀請連結 QR code" style="width:96px;height:96px;border-radius:12px;background:#fff;padding:6px;flex-shrink:0"></div>
