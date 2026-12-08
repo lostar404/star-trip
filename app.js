@@ -663,6 +663,12 @@ function dayLabel(t, d) {
   const x = new Date(t.start_date); x.setDate(x.getDate() + d - 1);
   return `${x.getMonth() + 1}/${x.getDate()}`;
 }
+// 時間順序檢查：時間比前面任何一個有填時間的景點還早，就標「!」提醒（只提醒，不擋操作）
+function timeConflicts(list) {
+  const bad = new Set(); let max = '';
+  for (const it of list) { if (!it.time) continue; if (max && it.time < max) bad.add(it.id); else max = it.time; }
+  return bad;
+}
 const dayItems = (id, d) => (state.items[id] || []).filter(i => i.day === d).sort((a, b) => a.position - b.position);
 
 // ===== 底部彈出面板 =====
@@ -692,7 +698,7 @@ function itemSheet(t, it, day) {
   openSheet(`<p class="eyebrow">${it ? 'EDIT STOP' : 'NEW STOP'}</p><h1 style="font-size:24px">${it ? '編輯景點' : '新增景點'}</h1>
     <div><label for="iTitle">名稱</label><input id="iTitle" class="input" maxlength="60" placeholder="例如：築地場外市場" value="${esc(v.title)}"></div>
     <div class="row">
-      <div class="grow"><label for="iTime">時間（選填）</label><input id="iTime" class="input" type="time" value="${esc(v.time || '')}"></div>
+      <div class="grow"><label for="iTime">時間（選填）</label><div class="time-wrap"><input id="iTime" class="input" type="time" value="${esc(v.time || '')}"><button type="button" class="time-clear" id="iTimeClr" aria-label="清除時間"${v.time ? '' : ' hidden'}>✕</button></div></div>
       <div class="grow"><label for="iDay">第幾天</label><select id="iDay" class="input">${Array.from({ length: days }, (_, k) => `<option value="${k + 1}" ${k + 1 === v.day ? 'selected' : ''}>Day ${k + 1}${dayLabel(t, k + 1) ? '（' + dayLabel(t, k + 1) + '）' : ''}</option>`).join('')}</select></div>
     </div>
     <div><label for="iPlace">地點（選填，用來開 Google Maps）</label><input id="iPlace" class="input" maxlength="120" placeholder="沒填就用名稱搜尋" value="${esc(v.place || '')}"></div>
@@ -705,6 +711,8 @@ function itemSheet(t, it, day) {
     const q = sel => el.querySelector(sel);
     q('[data-close]').onclick = close;
     if (it) bindMemLinks(t, it, el, close);
+    q('#iTime').oninput = q('#iTime').onchange = () => { q('#iTimeClr').hidden = !q('#iTime').value; };
+    q('#iTimeClr').onclick = () => { q('#iTime').value = ''; q('#iTimeClr').hidden = true; };
     q('#iSave').onclick = async () => {
       const err = q('#iErr'); err.textContent = '';
       const title = q('#iTitle').value.trim();
@@ -993,7 +1001,7 @@ screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
   if (!t) return `<section class="screen">${backBtn('home')}<div class="empty">找不到這趟航程，可能已被刪除或你已退出</div></section>`;
   const role = myRole(t), edit = canEdit(t), days = tripDays(t);
   day = Math.min(Math.max(1, +day || 1), days);
-  const items = dayItems(id, day);
+  const items = dayItems(id, day), bad = timeConflicts(items);
   const ms = [...t.trip_members].sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : 0));
   const tabBtn = (k, label) => `<button class="tab" data-tab="${k}" aria-pressed="${tab === k}">${label}</button>`;
   const grip = '<span class="grip" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>';
@@ -1002,13 +1010,14 @@ screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
   <div class="days" role="tablist" aria-label="天數">${Array.from({ length: days }, (_, k) => `<button class="day" data-day="${k + 1}" aria-pressed="${k + 1 === day}"><b>D${k + 1}</b>${dayLabel(t, k + 1) ? `<small>${dayLabel(t, k + 1)}</small>` : ''}</button>`).join('')}</div>
   <div class="items" id="items">
     ${items.length ? items.map(it => `<div class="item" data-item="${it.id}" role="button" tabindex="0">
-      <span class="time">${esc(it.time || '--:--')}</span>
+      <span class="time${bad.has(it.id) ? ' t-bad' : ''}">${esc(it.time || '--:--')}${bad.has(it.id) ? '<i class="warn-dot" aria-label="時間比前面的景點早">!</i>' : ''}</span>
       <span class="grow"><span class="ttl">${esc(it.title)}</span>${it.note ? `<span class="nt">${esc(it.note)}</span>` : ''}</span>
       ${memCount(t.id, it.id) ? `<span class="mem-badge" aria-label="${memCount(t.id, it.id)} 則紀錄">📷${memCount(t.id, it.id)}</span>` : ''}
       <a class="maplink" href="${mapsUrl(it)}" target="_blank" rel="noopener" aria-label="在 Google Maps 開啟 ${esc(it.title)}">${pin}</a>
       ${edit ? grip : ''}
     </div>`).join('') : `<div class="empty" style="padding:24px 10px">Day ${day} 還沒有安排${edit ? '<br>按下面的「＋ 新增景點」開始規劃' : ''}</div>`}
   </div>
+  ${bad.size ? '<p class="sub" style="font-size:12px;margin:0;color:var(--coral)">標「!」的景點時間比前面的景點早，可以調整時間或順序</p>' : ''}
   ${edit ? `<button class="btn sec" id="addItem" style="border-style:dashed">＋ 新增景點</button>${items.length > 1 || days > 1 ? '<p class="sub" style="text-align:center;font-size:12px;margin:0">長按卡片可以拖拉排序，拖到上方的天數可以換到別天</p>' : ''}` : '<p class="sub" style="text-align:center;font-size:12px;margin:0">你是乘客，可以看行程但不能修改</p>'}
   ${!t.star ? `<a class="btn" href="${paintUrl(t)}" style="margin-top:8px">完成旅行，畫一顆星星</a>` : ''}`;
   const crew = `
@@ -1154,7 +1163,9 @@ async function drop() {
   if (patch) {
     Object.assign(moved, patch);   // 先更新畫面，再寫入資料庫
     go('trip', { id: t.id, tab: 'plan', day }, { quiet: true });
-    if (overDay) toast(`已移到 Day ${overDay}`);
+    const dd = overDay || day;
+    if (timeConflicts(dayItems(t.id, dd)).has(moved.id)) toast(`${overDay ? `已移到 Day ${overDay}，` : ''}這個景點的時間跟前後順序不一致，已標上「!」`);
+    else if (overDay) toast(`已移到 Day ${overDay}`);
     const { error } = await sb.from('trip_items').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', moved.id);
     if (error) { toast(errText(error)); await loadItems(t.id); go('trip', { id: t.id, tab: 'plan', day }, { quiet: true }); }
   }
