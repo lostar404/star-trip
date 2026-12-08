@@ -48,7 +48,7 @@ label{display:block;font-size:13px;color:var(--sub);margin-bottom:6px}
 .ticket{display:flex;background:var(--card);border:1px solid var(--line);border-radius:16px;color:var(--text);text-decoration:none;cursor:pointer;text-align:left;width:100%;padding:0;position:relative;overflow:hidden}
 .ticket .stripe{width:6px;flex-shrink:0}
 .ticket .main{flex:1;min-width:0;padding:14px 12px 12px 14px}
-.ticket .route{display:flex;align-items:center;gap:8px;font-family:'Space Grotesk','Noto Sans TC',sans-serif;font-size:22px;font-weight:700;letter-spacing:1px;white-space:nowrap;overflow:hidden}
+.ticket .route{display:flex;align-items:center;gap:6px;font-family:'Space Grotesk','Noto Sans TC',sans-serif;font-size:17px;font-weight:700;letter-spacing:0;white-space:nowrap;overflow:hidden}
 .ticket .name{font-size:16px;font-weight:700;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ticket .date{font-size:13px;color:var(--sub);margin-top:2px}
 .ticket .perf{width:0;border-left:2px dashed var(--line);margin:10px 0}

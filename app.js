@@ -301,14 +301,17 @@ screens.setupName.mount = () => {
   });
 };
 
-// 機票上的地名：字體大小固定，最多 4 個中文字寬（英文、數字算 0.6 個），超過顯示「…」
-const PLACE_MAX = 4;
-const charW = ch => /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/.test(ch) ? 1 : 0.6;
+// 機票上的地名：字體大小固定，最多 5 個中文字的「寬度」，英文、數字依實際寬度計算；超過顯示「…」
+const PLACE_MAX = 5;
+const PLACE_FONT = "700 17px 'Space Grotesk','Noto Sans TC',sans-serif";
+const measureCtx = document.createElement('canvas').getContext('2d');
+const charW = ch => { measureCtx.font = PLACE_FONT; return measureCtx.measureText(ch).width / measureCtx.measureText('中').width; };
 const placeWidth = s => [...s].reduce((w, ch) => w + charW(ch), 0);
 function placeShort(s) {
-  if (placeWidth(s) <= PLACE_MAX) return s;
+  if (placeWidth(s) <= PLACE_MAX + 0.05) return s;
+  const room = PLACE_MAX - charW('…');
   let out = '', w = 0;
-  for (const ch of s) { if (w + charW(ch) > PLACE_MAX - 1) break; out += ch; w += charW(ch); }
+  for (const ch of s) { if (w + charW(ch) > room) break; out += ch; w += charW(ch); }
   return out + '…';
 }
 function ticketHtml(t) {
@@ -520,7 +523,7 @@ function tripFormHtml(t, { title, eyebrow, submit, back }) {
     <div class="grow"><label for="tFrom">出發地</label><input id="tFrom" class="input" maxlength="12" placeholder="台北 或 TPE" value="${esc(v.from_code)}" style="font-weight:700"></div>
     <div class="grow"><label for="tTo">目的地</label><input id="tTo" class="input" maxlength="12" placeholder="首爾 或 ICN" value="${esc(v.to_code)}" style="font-weight:700"></div>
   </div>
-  <p class="hint" id="tPlaceHint">機票上建議 ${PLACE_MAX} 個中文字以內（英文約 6 個字母），超過會顯示成「…」</p>
+  <p class="hint" id="tPlaceHint">機票上可完整顯示 ${PLACE_MAX} 個中文字（英文以相同寬度計算），超過會顯示成「…」</p>
   <div><label for="tDates">旅行日期（選填）</label><button id="tDates" type="button" class="input date-field"></button>
     <input id="tStart" type="hidden" value="${esc(v.start_date || '')}"><input id="tEnd" type="hidden" value="${esc(v.end_date || '')}"></div>
   <div id="dayCountRow"><label for="tDays">天數（沒有填日期時使用）</label><input id="tDays" class="input" type="number" inputmode="numeric" min="1" max="60" value="${v.day_count || 1}"></div>
@@ -538,12 +541,12 @@ function mountTripForm(initialColor, onSubmit) {
     $app.querySelectorAll('.swatch').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
   const placeHint = () => {
-    const over = [['出發地', '#tFrom'], ['目的地', '#tTo']].filter(([, sel]) => placeWidth($(sel).value.trim()) > PLACE_MAX);
+    const over = [['出發地', '#tFrom'], ['目的地', '#tTo']].filter(([, sel]) => placeWidth($(sel).value.trim()) > PLACE_MAX + 0.05);
     const h = $('#tPlaceHint');
     h.classList.toggle('warn', over.length > 0);
     h.textContent = over.length
       ? `${over.map(([n, sel]) => `${n}在機票上會顯示成「${placeShort($(sel).value.trim())}」`).join('、')}，建議縮短到 ${PLACE_MAX} 個中文字以內`
-      : `機票上建議 ${PLACE_MAX} 個中文字以內（英文約 6 個字母），超過會顯示成「…」`;
+      : `機票上可完整顯示 ${PLACE_MAX} 個中文字（英文以相同寬度計算），超過會顯示成「…」`;
   };
   $('#tFrom').oninput = $('#tTo').oninput = placeHint; placeHint();
   const syncDays = () => {
