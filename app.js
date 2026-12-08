@@ -685,7 +685,7 @@ function rangePicker(start, end, onDone) {
 }
 
 // 建立／編輯航程共用的表單
-function tripFormHtml(t, { title, eyebrow, submit, back }) {
+function tripFormHtml(t, { title, eyebrow, submit, back, extra = '' }) {
   const v = t || { name: '', from_code: 'TPE', to_code: '', start_date: '', end_date: '', color: TRIP_COLORS[0], day_count: 1 };
   return `
 <section class="screen">
@@ -702,8 +702,9 @@ function tripFormHtml(t, { title, eyebrow, submit, back }) {
   <div id="dayCountRow"><label for="tDays">天數（沒有填日期時使用）</label><input id="tDays" class="input" type="number" inputmode="numeric" min="1" max="60" value="${v.day_count || 1}"></div>
   <div><label>機票星球顏色</label><div class="swatches">${TRIP_COLORS.map((c, k) => `<button class="swatch" data-color="${c}" aria-label="顏色 ${k + 1}" aria-pressed="${c === v.color || (!TRIP_COLORS.includes(v.color) && k === 0)}" style="background:${c}"></button>`).join('')}</div></div>
   <p class="err"></p>
-  <div class="spacer"></div>
+  ${extra ? '' : '<div class="spacer"></div>'}
   <button class="btn" id="goBtn">${submit}</button>
+  ${extra}
 </section>`;
 }
 // 掛上表單的互動，送出時把整理好的資料交給 onSubmit
@@ -743,14 +744,61 @@ screens.newTrip.mount = () => mountTripForm(TRIP_COLORS[0], async v => {
   await loadTrips();
   go('invite', { id });
 });
+// 船員區塊（航程設定頁）：我的星星、船員名單與角色、邀請、刪除／退出
+function crewHtml(t) {
+  const role = myRole(t);
+  const ms = [...t.trip_members].sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : 0));
+  return `
+  ${t.star ? `<div class="card row"><img src="${esc(t.star.thumb)}" alt="你為這趟旅程畫的星星" width="72" height="72" style="width:72px;height:72px"><div class="grow"><b>你的星星</b><div class="sub">已收進小瓶・${fmtDate(t.star.created_at.slice(0, 10))}</div></div><a class="chip" href="${paintUrl(t)}" style="text-decoration:none;color:var(--gold);border-color:var(--gold);min-height:32px">重新塗色</a></div>` : ''}
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:4px"><b>船員名單</b>${role === 'owner' ? '<button class="chip" id="inviteBtn" style="background:transparent;color:var(--gold);border-color:var(--gold);cursor:pointer;min-height:32px">＋ 邀請朋友</button>' : ''}</div>
+    ${ms.map(m => `<div class="member">${avatarHtml(m.profiles)}<span class="grow">${esc(m.profiles?.nickname)}${m.user_id === state.user.id ? '（你）' : ''}</span>
+      ${role === 'owner' && m.role !== 'owner'
+        ? `<button class="chip" data-role="${m.user_id}" data-to="${m.role === 'crew' ? 'passenger' : 'crew'}" style="background:transparent;cursor:pointer;min-height:32px">${ROLE[m.role]} ⇄</button>`
+        : `<span class="chip">${ROLE[m.role]}</span>`}</div>`).join('')}
+  </div>
+  <p class="err"></p>
+  ${role === 'owner' ? '<button class="btn sec danger" id="delBtn">刪除航程</button>' : '<button class="btn sec danger" id="leaveBtn">退出航程</button>'}`;
+}
+function mountCrew(t) {
+  const id = t.id;
+  $('#inviteBtn') && ($('#inviteBtn').onclick = () => go('invite', { id }));
+  $app.querySelectorAll('[data-role]').forEach(b => b.onclick = () => busy(b, async () => {
+    const { error } = await sb.from('trip_members').update({ role: b.dataset.to }).eq('trip_id', id).eq('user_id', b.dataset.role);
+    if (error) throw error;
+    await loadTrips(); go('editTrip', { id }, { quiet: true });
+  }));
+  $('#delBtn') && twoStep($('#delBtn'), '再按一次：所有人的資料都會刪除', async () => {
+    const photos = memList(id).flatMap(m => m.photos || []);   // 照片檔案不會跟著資料表刪除，要先清掉
+    if (photos.length) await removePhotos(photos);
+    const { error } = await sb.from('trips').delete().eq('id', id);
+    if (error) throw error;
+    await loadTrips(); toast('航程已刪除'); go('home');
+  });
+  $('#leaveBtn') && twoStep($('#leaveBtn'), '再按一次確認退出', async () => {
+    const { error } = await sb.from('trip_members').delete().eq('trip_id', id).eq('user_id', state.user.id);
+    if (error) throw error;
+    await loadTrips(); toast('已退出航程'); go('home');
+  });
+}
 screens.editTrip = ({ id }) => {
   const t = tripById(id);
   if (!t) return `<section class="screen">${backBtn('home')}<div class="empty">找不到這趟航程</div></section>`;
-  return tripFormHtml(t, { title: '編輯航程', eyebrow: 'EDIT MISSION', submit: '儲存變更', back: 'trip:' + id });
+  if (!canEdit(t)) return `
+<section class="screen">
+  <div>${backBtn('trip:' + id)}</div>
+  <p class="eyebrow">MISSION</p>
+  <h1>航程資訊</h1>
+  ${ticketHtml(t).replace(`<button class="ticket" data-trip="${t.id}">`, '<div class="ticket" style="cursor:default">').replace(/<\/button>$/, '</div>')}
+  ${crewHtml(t)}
+</section>`;
+  return tripFormHtml(t, { title: '航程設定', eyebrow: 'MISSION SETTINGS', submit: '儲存航程資料', back: 'trip:' + id, extra: `<p class="eyebrow" style="margin-top:14px">CREW</p>${crewHtml(t)}` });
 };
 screens.editTrip.mount = ({ id }) => {
   const t = tripById(id);
   if (!t) return;
+  mountCrew(t);
+  if (!canEdit(t)) return;
   mountTripForm(t.color, async v => {
     const patch = { name: v.name, from_code: v.from, to_code: v.to, start_date: v.start, end_date: v.end, color: v.color };
     if ('day_count' in t) patch.day_count = v.start && v.end ? t.day_count : v.days;
@@ -1487,12 +1535,12 @@ function expenseSheet(t, e) {
 
 const ROLE = { owner: '團主', crew: '船員', passenger: '乘客' };
 screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
+  if (!['plan', 'memo', 'money'].includes(tab)) tab = 'plan';
   const t = tripById(id);
   if (!t) return `<section class="screen">${backBtn('home')}<div class="empty">找不到這趟航程，可能已被刪除或你已退出</div></section>`;
   const role = myRole(t), edit = canEdit(t), days = tripDays(t);
   day = Math.min(Math.max(1, +day || 1), days);
   const items = dayItems(id, day), bad = timeConflicts(items);
-  const ms = [...t.trip_members].sort((a, b) => (a.role === 'owner' ? -1 : b.role === 'owner' ? 1 : 0));
   const tabBtn = (k, label) => `<button class="tab" data-tab="${k}" aria-pressed="${tab === k}">${label}</button>`;
   const grip = '<span class="grip" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>';
   const pin = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0112 2.5a7 7 0 017 7C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
@@ -1510,24 +1558,12 @@ screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
   ${bad.size ? '<p class="sub" style="font-size:12px;margin:0;color:var(--coral)">標「!」的景點時間比前面的景點早，可以調整時間或順序</p>' : ''}
   ${edit ? `<button class="btn sec" id="addItem" style="border-style:dashed">＋ 新增景點</button>${items.length > 1 || days > 1 ? '<p class="sub" style="text-align:center;font-size:12px;margin:0">長按卡片可以拖拉排序，拖到上方的天數可以換到別天</p>' : ''}` : '<p class="sub" style="text-align:center;font-size:12px;margin:0">你是乘客，可以看行程但不能修改</p>'}
   ${!t.star ? `<a class="btn" href="${paintUrl(t)}" style="margin-top:8px">完成旅行，畫一顆星星</a>` : ''}`;
-  const crew = `
-  ${t.star ? `<div class="card row"><img src="${esc(t.star.thumb)}" alt="你為這趟旅程畫的星星" width="72" height="72" style="width:72px;height:72px"><div class="grow"><b>你的星星</b><div class="sub">已收進小瓶・${fmtDate(t.star.created_at.slice(0, 10))}</div></div><a class="chip" href="${paintUrl(t)}" style="text-decoration:none;color:var(--gold);border-color:var(--gold);min-height:32px">重新塗色</a></div>` : ''}
-  <div class="card">
-    <div class="row" style="justify-content:space-between;margin-bottom:4px"><b>船員名單</b>${role === 'owner' ? '<button class="chip" id="inviteBtn" style="background:transparent;color:var(--gold);border-color:var(--gold);cursor:pointer;min-height:32px">＋ 邀請朋友</button>' : ''}</div>
-    ${ms.map(m => `<div class="member">${avatarHtml(m.profiles)}<span class="grow">${esc(m.profiles?.nickname)}${m.user_id === state.user.id ? '（你）' : ''}</span>
-      ${role === 'owner' && m.role !== 'owner'
-        ? `<button class="chip" data-role="${m.user_id}" data-to="${m.role === 'crew' ? 'passenger' : 'crew'}" style="background:transparent;cursor:pointer;min-height:32px">${ROLE[m.role]} ⇄</button>`
-        : `<span class="chip">${ROLE[m.role]}</span>`}</div>`).join('')}
-  </div>
-  <p class="err"></p>
-  ${role === 'owner' ? '<button class="btn sec danger" id="delBtn">刪除航程</button>' : '<button class="btn sec danger" id="leaveBtn">退出航程</button>'}`;
-  const editIcon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3"/></svg>';
   return `
 <section class="screen">
-  <div class="row" style="justify-content:space-between">${backBtn(t.star ? 'bank' : 'home')}${edit ? `<button class="icon-btn" id="editTrip" aria-label="編輯航程">${editIcon}</button>` : ''}</div>
-  ${ticketHtml(t).replace(`<button class="ticket" data-trip="${t.id}">`, '<div class="ticket" style="cursor:default">').replace(/<\/button>$/, '</div>')}
-  <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('memo', `紀錄${memList(id).length ? '・' + memList(id).length : ''}`)}${tabBtn('money', '帳本')}${tabBtn('crew', `船員・${t.trip_members.length}`)}</div>
-  ${tab === 'plan' ? plan : tab === 'memo' ? memoTabHtml(t, focus) : tab === 'money' ? moneyTabHtml(t) : crew}
+  <div>${backBtn(t.star ? 'bank' : 'home')}</div>
+  ${ticketHtml(t).replace(`<button class="ticket" data-trip="${t.id}">`, `<button class="ticket" id="tripTicket" aria-label="${edit ? '編輯航程資料與船員' : '查看航程資料與船員'}">`)}
+  <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('memo', `紀錄${memList(id).length ? '・' + memList(id).length : ''}`)}${tabBtn('money', '帳本')}</div>
+  ${tab === 'memo' ? memoTabHtml(t, focus) : tab === 'money' ? moneyTabHtml(t) : plan}
 </section>`;
 };
 screens.trip.load = async ({ id }) => {
@@ -1536,12 +1572,13 @@ screens.trip.load = async ({ id }) => {
   if (tripById(id) && (state.chan?.id !== id || !state.items[id] || state.mem[id] === undefined || state.money[id] === undefined)) await Promise.all([loadItems(id), loadMemories(id), loadMoney(id)]);
 };
 screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
+  if (!['plan', 'memo', 'money'].includes(tab)) tab = 'plan';
   const t = tripById(id);
   if (!t) return;
   day = Math.min(Math.max(1, +day || 1), tripDays(t));
   state.tripView = { id, tab, day, focus };
   watchTrip(id);
-  $('#editTrip') && ($('#editTrip').onclick = () => go('editTrip', { id }));
+  $('#tripTicket').onclick = () => go('editTrip', { id });
   $app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => go('trip', { id, tab: b.dataset.tab, day }, { quiet: true }));
   if (tab === 'plan') {
     $app.querySelectorAll('[data-day]').forEach(b => b.onclick = () => go('trip', { id, tab, day: +b.dataset.day }, { quiet: true }));
@@ -1557,24 +1594,6 @@ screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
   }
   if (tab === 'memo') { mountMemoTab(t, focus); return; }
   if (tab === 'money') { mountMoneyTab(t); return; }
-  $('#inviteBtn') && ($('#inviteBtn').onclick = () => go('invite', { id }));
-  $app.querySelectorAll('[data-role]').forEach(b => b.onclick = () => busy(b, async () => {
-    const { error } = await sb.from('trip_members').update({ role: b.dataset.to }).eq('trip_id', id).eq('user_id', b.dataset.role);
-    if (error) throw error;
-    await loadTrips(); go('trip', { id, tab: 'crew' }, { quiet: true });
-  }));
-  $('#delBtn') && twoStep($('#delBtn'), '再按一次：所有人的資料都會刪除', async () => {
-    const photos = memList(id).flatMap(m => m.photos || []);   // 照片檔案不會跟著資料表刪除，要先清掉
-    if (photos.length) await removePhotos(photos);
-    const { error } = await sb.from('trips').delete().eq('id', id);
-    if (error) throw error;
-    await loadTrips(); toast('航程已刪除'); go('home');
-  });
-  $('#leaveBtn') && twoStep($('#leaveBtn'), '再按一次確認退出', async () => {
-    const { error } = await sb.from('trip_members').delete().eq('trip_id', id).eq('user_id', state.user.id);
-    if (error) throw error;
-    await loadTrips(); toast('已退出航程'); go('home');
-  });
 };
 
 // ===== 長按拖拉排序（也可以拖到上方的天數，換到別天） =====
