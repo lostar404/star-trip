@@ -182,7 +182,9 @@ button,.btn,a.chip,[role="button"],.ticket,.cal-d,.swatch{transition:transform .
 .item .ttl{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 /* iOS 的時間、日期、下拉選單有預設最小寬度，會撐出格子和旁邊的欄位重疊 */
 input[type="time"].input,input[type="date"].input,select.input{-webkit-appearance:none;appearance:none;min-width:0;max-width:100%;display:block;font-size:16px;line-height:normal}
-input[type="time"].input::-webkit-date-and-time-value,input[type="date"].input::-webkit-date-and-time-value{text-align:left;min-width:0}
+input[type="time"].input::-webkit-date-and-time-value,input[type="date"].input::-webkit-date-and-time-value{text-align:left;min-width:0;margin:0;line-height:50px;height:50px}
+/* iOS 把外觀關掉後，時間文字會貼在欄位上緣：用行高讓它垂直置中（52px 高 − 上下框線 2px） */
+input[type="time"].input,input[type="date"].input{line-height:50px;padding-top:0;padding-bottom:0}
 select.input{text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-right:32px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23A7AED6' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center}
 .row>.grow>label{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:350px){#newBtn{padding:0 12px !important;font-size:15px !important}h1{font-size:26px}}
