@@ -12,7 +12,7 @@ const NO_NAV = new Set(['start', 'issued', 'recover', 'setupName', 'loading', 'p
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
-const state = { user: null, profile: null, trips: [], screen: null, cleanup: null, dropId: null, items: {}, mem: {}, chan: null, tripView: null };
+const state = { user: null, profile: null, trips: [], screen: null, cleanup: null, dropId: null, items: {}, mem: {}, money: {}, chan: null, tripView: null };
 
 // ===== 小工具 =====
 // 給使用者看的提示（直接顯示訊息內容）
@@ -1183,6 +1183,308 @@ function bindMemLinks(t, it, el, close) {
   add && (add.onclick = () => { close(); memEditSheet(t, null, { day: it.day, item: it.id }); });
 }
 
+// ===== 帳本：記帳、分帳、結清 =====
+const CURRENCIES = [['TWD', '新台幣'], ['JPY', '日圓'], ['KRW', '韓元'], ['USD', '美元'], ['EUR', '歐元'], ['CNY', '人民幣'], ['HKD', '港幣'], ['THB', '泰銖'], ['SGD', '新加坡幣'],
+  ['VND', '越南盾'], ['MYR', '馬幣'], ['PHP', '菲律賓披索'], ['GBP', '英鎊'], ['AUD', '澳幣'], ['CAD', '加幣'], ['CHF', '瑞士法郎'], ['SEK', '瑞典克朗'], ['NOK', '挪威克朗'], ['DKK', '丹麥克朗']];
+const NO_DECIMAL = new Set(['TWD', 'JPY', 'KRW', 'VND']);
+const curName = c => (CURRENCIES.find(x => x[0] === c) || [c, c])[1];
+const decOf = c => NO_DECIMAL.has(c) ? 0 : 2;
+const fmtMoney = (v, c) => { try { return new Intl.NumberFormat('zh-TW', { style: 'currency', currency: c, minimumFractionDigits: 0, maximumFractionDigits: decOf(c) }).format(v); } catch { return `${c} ${(+v).toFixed(decOf(c))}`; } };
+const EXP_CATS = [['food', '🍜', '餐飲'], ['transport', '🚃', '交通'], ['stay', '🏨', '住宿'], ['ticket', '🎫', '門票'], ['shopping', '🛍️', '購物'], ['other', '📦', '其他']];
+const catOf = k => EXP_CATS.find(c => c[0] === k) || EXP_CATS[5];
+const SPLIT_MODES = [['equal', '平均'], ['amount', '指定金額'], ['shares', '份數'], ['personal', '個人']];
+const num = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : 0; };
+
+// 匯率：ExchangeRate-API 免費版，每支手機每種結算幣別 12 小時內只抓一次
+async function getRates(base) {
+  const key = 'st.fx.' + base, c = store.get(key);
+  if (c && Date.now() - c.at < 12 * 3600e3) return c;
+  try {
+    const r = await fetch(`https://open.er-api.com/v6/latest/${base}`);
+    const j = await r.json();
+    if (j.result !== 'success') throw new Error(j['error-type'] || 'fx');
+    const v = { at: Date.now(), updated: j.time_last_update_unix * 1000, rates: j.rates };
+    store.set(key, v); return v;
+  } catch (e) { console.warn('匯率', e); return c || null; }   // 抓不到就用上次存的（可能是舊的）
+}
+// 1 單位 cur 等於多少 base
+async function autoRate(cur, base) {
+  if (cur === base) return { rate: 1, auto: true };
+  const fx = await getRates(base);
+  const r = fx?.rates?.[cur];
+  return r ? { rate: 1 / r, auto: true, updated: fx.updated } : { rate: null, auto: false };
+}
+
+// state.money[航程 id] = { list, settles }；null 代表資料庫還沒設定好
+async function loadMoney(id) {
+  const [e, s] = await Promise.all([
+    sb.from('expenses').select('*').eq('trip_id', id).order('created_at', { ascending: false }),
+    sb.from('settlements').select('*').eq('trip_id', id).order('created_at', { ascending: false }),
+  ]);
+  const err = e.error || s.error;
+  if (err) { if (/expenses|settlements|schema cache|does not exist/i.test(err.message)) { state.money[id] = null; return; } throw err; }
+  state.money[id] = { list: e.data.map(x => ({ ...x, amount: num(x.amount), rate: num(x.rate) })), settles: s.data.map(x => ({ ...x, amount: num(x.amount) })) };
+}
+const baseCur = t => t.base_currency || 'TWD';
+// 一筆花費每個人該負擔多少（結算幣別）
+function shareOf(e) {
+  const total = e.amount * e.rate, sh = e.shares || {}, ids = Object.keys(sh);
+  if (e.split_mode === 'personal') return { [e.paid_by]: total };
+  if (e.split_mode === 'amount') return Object.fromEntries(ids.map(u => [u, num(sh[u]) * e.rate]));
+  const w = u => e.split_mode === 'equal' ? 1 : num(sh[u]);
+  const sum = ids.reduce((a, u) => a + w(u), 0) || 1;
+  return Object.fromEntries(ids.map(u => [u, total * w(u) / sum]));
+}
+// 每個人的結餘：正數＝別人欠他，負數＝他欠別人
+function balances(t) {
+  const M = state.money[t.id], bal = {};
+  t.trip_members.forEach(m => { bal[m.user_id] = 0; });
+  for (const e of M.list) {
+    if (e.split_mode === 'personal') continue;
+    bal[e.paid_by] = (bal[e.paid_by] || 0) + e.amount * e.rate;
+    for (const [u, v] of Object.entries(shareOf(e))) bal[u] = (bal[u] || 0) - v;
+  }
+  for (const s of M.settles) { bal[s.from_user] = (bal[s.from_user] || 0) + s.amount; bal[s.to_user] = (bal[s.to_user] || 0) - s.amount; }
+  return bal;
+}
+// 用最少筆數結清：每次讓欠最多的人還給被欠最多的人
+function settlePlan(bal, cur) {
+  const eps = decOf(cur) ? 0.005 : 0.5;
+  const cred = Object.entries(bal).filter(([, v]) => v > eps).map(([u, v]) => ({ u, v })).sort((a, b) => b.v - a.v);
+  const debt = Object.entries(bal).filter(([, v]) => v < -eps).map(([u, v]) => ({ u, v: -v })).sort((a, b) => b.v - a.v);
+  const out = [];
+  while (cred.length && debt.length) {
+    const c = cred[0], d = debt[0], x = Math.min(c.v, d.v);
+    out.push({ from: d.u, to: c.u, amount: +x.toFixed(decOf(cur)) });
+    c.v -= x; d.v -= x;
+    if (c.v <= eps) cred.shift();
+    if (d.v <= eps) debt.shift();
+  }
+  return out.filter(p => p.amount > 0);
+}
+const memberOf = (t, uid) => t.trip_members.find(m => m.user_id === uid);
+const nameOf = (t, uid) => uid === state.user.id ? '你' : (memberOf(t, uid)?.profiles?.nickname || '已離開的成員');
+const avatarOf = (t, uid) => avatarHtml(memberOf(t, uid)?.profiles || { nickname: '?' });
+
+function moneyTabHtml(t) {
+  const M = state.money[t.id], cur = baseCur(t), me = state.user.id;
+  if (M === null) return '<div class="empty">帳本還沒啟用<br>請先在 Supabase 執行 008_expenses.sql</div>';
+  if (!M) return '<div class="empty">載入中…</div>';
+  const shared = M.list.filter(e => e.split_mode !== 'personal');
+  const total = shared.reduce((a, e) => a + e.amount * e.rate, 0);
+  const mine = M.list.reduce((a, e) => a + (shareOf(e)[me] || 0), 0);
+  const bal = balances(t), myBal = bal[me] || 0, plan = settlePlan(bal, cur);
+  const eps = decOf(cur) ? 0.005 : 0.5;
+  const byDay = {};
+  M.list.forEach(e => (byDay[e.day || 0] ||= []).push(e));
+  const days = Object.keys(byDay).map(Number).sort((a, b) => (a || 99) - (b || 99));
+  return `
+  <div class="card money-sum">
+    <div class="row" style="justify-content:space-between"><span class="sub" style="font-size:13px">結算幣別</span>
+      <button class="chip" id="baseCur" style="cursor:pointer;background:transparent;min-height:30px">${cur} ${curName(cur)}${canEdit(t) ? ' ✎' : ''}</button></div>
+    <div class="money-grid">
+      <div><span>分帳總花費</span><b>${fmtMoney(total, cur)}</b></div>
+      <div><span>我的花費</span><b>${fmtMoney(mine, cur)}</b></div>
+      <div><span>我的結餘</span><b class="${myBal > eps ? 'pos' : myBal < -eps ? 'neg' : ''}">${Math.abs(myBal) <= eps ? '已結清' : (myBal > 0 ? '應收 ' : '應付 ') + fmtMoney(Math.abs(myBal), cur)}</b></div>
+    </div>
+  </div>
+  ${plan.length ? `<div class="card"><b>怎麼結清最快</b><div class="sub" style="font-size:12px;margin:2px 0 6px">照下面轉帳就能全部結清（共 ${plan.length} 筆）</div>
+    ${plan.map((p, k) => `<div class="settle-row">${avatarOf(t, p.from)}<span class="grow"><b>${esc(nameOf(t, p.from))}</b> → <b>${esc(nameOf(t, p.to))}</b><br><span class="mono">${fmtMoney(p.amount, cur)}</span></span>
+      ${p.from === me || p.to === me ? `<button class="chip" data-settle="${k}" style="cursor:pointer;background:transparent;color:var(--mint);border-color:var(--mint);min-height:32px">${p.from === me ? '我已還款' : '已收到'}</button>` : ''}</div>`).join('')}</div>`
+    : shared.length ? '<div class="card" style="text-align:center"><b>🎉 大家都結清了</b></div>' : ''}
+  <button class="btn" id="addExp">＋ 記一筆</button>
+  ${M.list.length ? days.map(d => `<div class="mem-day"><b>${d ? 'DAY ' + d : '未指定日期'}</b>${d && dayLabel(t, d) ? `<span>${dayLabel(t, d)}</span>` : ''}</div>
+    ${byDay[d].map(e => {
+      const c = catOf(e.category), my = shareOf(e)[me] || 0;
+      const who = e.split_mode === 'personal' ? '🔒 個人花費' : `${esc(nameOf(t, e.paid_by))}付・${e.split_mode === 'equal' ? Object.keys(e.shares).length + ' 人平分' : e.split_mode === 'shares' ? '依份數' : '指定金額'}`;
+      return `<div class="exp" data-exp="${e.id}" role="button" tabindex="0"><span class="exp-cat" aria-hidden="true">${c[1]}</span>
+        <span class="grow" style="min-width:0"><span class="ttl">${esc(e.title)}</span><span class="nt">${who}</span></span>
+        <span class="exp-amt"><b>${fmtMoney(e.amount, e.currency)}</b>${e.currency !== cur ? `<small>≈ ${fmtMoney(e.amount * e.rate, cur)}</small>` : ''}${my && e.split_mode !== 'personal' ? `<small>你 ${fmtMoney(my, cur)}</small>` : ''}</span></div>`;
+    }).join('')}`).join('') : '<div class="empty">還沒有任何花費<br>吃飯、交通、住宿，花了錢就記一筆</div>'}
+  ${M.settles.length ? `<div class="mem-day"><b>還款紀錄</b></div><div class="card">${M.settles.map(s => `<div class="settle-row">${avatarOf(t, s.from_user)}<span class="grow">${esc(nameOf(t, s.from_user))} 還給 ${esc(nameOf(t, s.to_user))}<br><span class="mono">${fmtMoney(s.amount, cur)}</span>　<span class="sub" style="font-size:11px">${timeAgo(s.created_at)}</span></span>
+      ${s.created_by === me || myRole(t) === 'owner' ? `<button class="cmt-del" data-unsettle="${s.id}" aria-label="刪除這筆還款紀錄">✕</button>` : ''}</div>`).join('')}</div>` : ''}
+  <p class="sub" style="font-size:11px;text-align:center;margin:4px 0 0">匯率為每日參考值，可在每筆帳手動修改・<a href="https://www.exchangerate-api.com" target="_blank" rel="noopener" style="color:inherit">Rates By Exchange Rate API</a></p>`;
+}
+function mountMoneyTab(t) {
+  const cur = baseCur(t), plan = state.money[t.id] ? settlePlan(balances(t), cur) : [];
+  $('#addExp') && ($('#addExp').onclick = () => expenseSheet(t, null));
+  $app.querySelectorAll('[data-exp]').forEach(el => {
+    const open = () => expenseSheet(t, state.money[t.id].list.find(e => e.id === el.dataset.exp));
+    el.onclick = open; el.onkeydown = e => { if (e.key === 'Enter') open(); };
+  });
+  $app.querySelectorAll('[data-settle]').forEach(b => b.onclick = () => settleSheet(t, plan[+b.dataset.settle]));
+  $app.querySelectorAll('[data-unsettle]').forEach(b => twoStep(b, '再按一次刪除', async () => {
+    const { error } = await sb.from('settlements').delete().eq('id', b.dataset.unsettle);
+    if (error) throw error;
+    await loadMoney(t.id); rerenderTrip();
+  }));
+  $('#baseCur') && ($('#baseCur').onclick = () => {
+    if (!canEdit(t)) { toast('只有團主和船員可以更改結算幣別'); return; }
+    if (state.money[t.id]?.list.length) { toast('已經有記帳了，不能再更改結算幣別'); return; }
+    openSheet(`<p class="eyebrow">BASE CURRENCY</p><h1 style="font-size:24px">結算幣別</h1>
+      <p class="sub" style="margin:0;font-size:13px">每筆帳最後都換算成這個幣別來分帳。開始記帳後就不能再改。</p>
+      <select id="bcSel" class="input">${CURRENCIES.map(([c, n]) => `<option value="${c}" ${c === cur ? 'selected' : ''}>${c} ${n}</option>`).join('')}</select>
+      <button class="btn" id="bcSave">儲存</button><button class="btn sec" data-close>取消</button>`, (el, close) => {
+      el.querySelector('[data-close]').onclick = close;
+      el.querySelector('#bcSave').onclick = async () => {
+        const { error } = await sb.from('trips').update({ base_currency: el.querySelector('#bcSel').value }).eq('id', t.id);
+        if (error) { toast(errText(error)); return; }
+        await loadTrips(); close(); rerenderTrip();
+      };
+    });
+  });
+}
+
+function settleSheet(t, p) {
+  const cur = baseCur(t);
+  openSheet(`<p class="eyebrow">SETTLE UP</p><h1 style="font-size:24px">${esc(nameOf(t, p.from))} → ${esc(nameOf(t, p.to))}</h1>
+    <div><label for="sAmt">還款金額（${cur}）</label><input id="sAmt" class="input mono" inputmode="decimal" value="${p.amount}"></div>
+    <p class="sub" style="margin:0;font-size:13px">記下這筆之後，雙方的結餘會一起更新。只是紀錄，不會真的轉帳。</p>
+    <p class="err" id="sErr"></p>
+    <button class="btn" id="sSave">記下還款</button><button class="btn sec" data-close>取消</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    q('[data-close]').onclick = close;
+    q('#sSave').onclick = async () => {
+      const amount = num(q('#sAmt').value);
+      if (amount <= 0) { q('#sErr').textContent = '請輸入金額'; return; }
+      q('#sSave').disabled = true;
+      const { error } = await sb.from('settlements').insert({ trip_id: t.id, from_user: p.from, to_user: p.to, amount: +amount.toFixed(decOf(cur)) });
+      if (error) { q('#sSave').disabled = false; q('#sErr').textContent = errText(error); return; }
+      await loadMoney(t.id); close(); rerenderTrip(); toast('已記下還款');
+    };
+  });
+}
+
+// 新增／編輯一筆花費（別人記的只能看；團主可以刪）
+function expenseSheet(t, e) {
+  const me = state.user.id, cur = baseCur(t), mine = !e || e.created_by === me;
+  const ms = t.trip_members;
+  if (!mine) {
+    const sh = shareOf(e);
+    openSheet(`<p class="eyebrow">${catOf(e.category)[1]} ${catOf(e.category)[2]}</p><h1 style="font-size:24px">${esc(e.title)}</h1>
+      <div class="card"><div class="row" style="justify-content:space-between"><span>金額</span><b>${fmtMoney(e.amount, e.currency)}</b></div>
+        ${e.currency !== cur ? `<div class="row sub" style="justify-content:space-between;font-size:13px"><span>匯率 1 ${e.currency} = ${(+e.rate).toPrecision(4)} ${cur}</span><span>≈ ${fmtMoney(e.amount * e.rate, cur)}</span></div>` : ''}
+        <div class="row" style="justify-content:space-between"><span>付款人</span><b>${esc(nameOf(t, e.paid_by))}</b></div></div>
+      <div class="card"><b>分攤</b>${Object.entries(sh).map(([u, v]) => `<div class="settle-row">${avatarOf(t, u)}<span class="grow">${esc(nameOf(t, u))}</span><span class="mono">${fmtMoney(v, cur)}</span></div>`).join('')}</div>
+      ${e.note ? `<p class="sub" style="white-space:pre-line;margin:0">${esc(e.note)}</p>` : ''}
+      <p class="sub" style="font-size:12px;margin:0">這筆是 ${esc(nameOf(t, e.created_by))} 記的，只有記的人可以修改</p>
+      ${myRole(t) === 'owner' ? '<button class="btn sec danger" id="xDel">刪除這筆</button>' : ''}
+      <button class="btn sec" data-close>關閉</button>`, (el, close) => {
+      el.querySelector('[data-close]').onclick = close;
+      el.querySelector('#xDel') && twoStep(el.querySelector('#xDel'), '再按一次確認刪除', async () => {
+        const { error } = await sb.from('expenses').delete().eq('id', e.id);
+        if (error) throw error;
+        await loadMoney(t.id); close(); rerenderTrip();
+      });
+    });
+    return;
+  }
+  const lastCur = store.get('st.cur.' + t.id) || cur;
+  const v = e ? { ...e, shares: { ...e.shares } } : { title: '', amount: '', currency: lastCur, rate: null, category: 'food', day: null, paid_by: me, split_mode: 'equal', shares: Object.fromEntries(ms.map(m => [m.user_id, 1])), note: '' };
+  let rateAuto = !e, mode = v.split_mode;
+  // 每種分攤方式各自記住輸入過的值，切換時不會不見
+  const vals = { equal: mode === 'equal' ? { ...v.shares } : Object.fromEntries(ms.map(m => [m.user_id, 1])), amount: mode === 'amount' ? { ...v.shares } : {}, shares: mode === 'shares' ? { ...v.shares } : Object.fromEntries(ms.map(m => [m.user_id, 1])) };
+  const days = tripDays(t);
+  openSheet(`<p class="eyebrow">${e ? 'EDIT EXPENSE' : 'NEW EXPENSE'}</p><h1 style="font-size:24px">${e ? '編輯花費' : '記一筆'}</h1>
+    <div class="row"><input id="xAmt" class="input grow mono money-in" inputmode="decimal" placeholder="0" value="${e ? e.amount : ''}" aria-label="金額">
+      <select id="xCur" class="input" style="width:118px;flex-shrink:0" aria-label="幣別">${CURRENCIES.map(([c, n]) => `<option value="${c}" ${c === v.currency ? 'selected' : ''}>${c} ${n}</option>`).join('')}</select></div>
+    <div class="rate-row" id="xRateRow"><span>1 <b id="xRateCur"></b> =</span><input id="xRate" class="input mono" inputmode="decimal" aria-label="匯率"><span>${cur}</span><small id="xRateNote"></small></div>
+    <div class="cat-chips">${EXP_CATS.map(([k, ic, n]) => `<button class="food-chip" data-cat="${k}" aria-pressed="${k === v.category}">${ic} ${n}</button>`).join('')}</div>
+    <div><label for="xTitle">項目</label><input id="xTitle" class="input" maxlength="60" placeholder="例如：一蘭拉麵" value="${esc(v.title)}"></div>
+    <div class="row">
+      <div class="grow"><label for="xPaid">誰付的</label><select id="xPaid" class="input">${ms.map(m => `<option value="${m.user_id}" ${m.user_id === v.paid_by ? 'selected' : ''}>${esc(m.user_id === me ? m.profiles?.nickname + '（你）' : m.profiles?.nickname)}</option>`).join('')}</select></div>
+      <div class="grow"><label for="xDay">第幾天（選填）</label><select id="xDay" class="input"><option value="">不指定</option>${Array.from({ length: days }, (_, k) => `<option value="${k + 1}" ${k + 1 === v.day ? 'selected' : ''}>Day ${k + 1}${dayLabel(t, k + 1) ? '（' + dayLabel(t, k + 1) + '）' : ''}</option>`).join('')}</select></div>
+    </div>
+    <div><label>怎麼分</label><div class="tabs" id="xMode">${SPLIT_MODES.map(([k, n]) => `<button class="tab" data-mode="${k}" aria-pressed="${k === mode}">${n}</button>`).join('')}</div></div>
+    <div id="xSplit"></div>
+    <div><label for="xNote">備註（選填）</label><input id="xNote" class="input" maxlength="300" value="${esc(v.note || '')}"></div>
+    <p class="err" id="xErr"></p>
+    <button class="btn" id="xSave">${e ? '儲存' : '記下來'}</button>
+    ${e ? '<button class="btn sec danger" id="xDel">刪除這筆</button>' : ''}
+    <button class="btn sec" data-close>取消</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    const amt = () => num(q('#xAmt').value), curSel = () => q('#xCur').value, rate = () => num(q('#xRate').value);
+    // 匯率：換幣別時自動帶入；手動改過就標「手動」
+    const setRate = async () => {
+      const c = curSel();
+      q('#xRateCur').textContent = c;
+      q('#xRateRow').hidden = c === cur;
+      if (c === cur) { q('#xRate').value = 1; return; }
+      if (!rateAuto && q('#xRate').value) return;
+      q('#xRateNote').textContent = '抓取匯率中…';
+      const r = await autoRate(c, cur);
+      if (curSel() !== c) return;
+      if (r.rate) { q('#xRate').value = +r.rate.toPrecision(6); q('#xRateNote').textContent = `自動・${new Date(r.updated).toLocaleDateString('zh-TW')} 更新`; }
+      else q('#xRateNote').textContent = '抓不到匯率，請手動輸入';
+      drawSplit();
+    };
+    if (e) { q('#xRate').value = +(+e.rate).toPrecision(6); q('#xRateCur').textContent = e.currency; q('#xRateRow').hidden = e.currency === cur; q('#xRateNote').textContent = '手動或先前的匯率'; }
+    else setRate();
+    q('#xCur').onchange = () => { rateAuto = true; q('#xRate').value = ''; setRate(); };
+    q('#xRate').oninput = () => { rateAuto = false; q('#xRateNote').textContent = '手動'; drawSplit(); };
+    el.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { v.category = b.dataset.cat; el.querySelectorAll('[data-cat]').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+    el.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { mode = b.dataset.mode; el.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', x === b)); drawSplit(); });
+    const fmt = x => fmtMoney(x, curSel());
+    function drawSplit() {
+      const box = q('#xSplit'), a = amt();
+      q('#xPaid').disabled = mode === 'personal';
+      if (mode === 'personal') { q('#xPaid').value = me; box.innerHTML = '<p class="sub" style="margin:0;font-size:13px">🔒 只有你看得到，不算進分帳，只會計入「我的花費」。</p>'; return; }
+      const S = vals[mode];
+      if (mode === 'equal') {
+        const ids = ms.filter(m => S[m.user_id]).map(m => m.user_id), each = ids.length ? a / ids.length : 0;
+        box.innerHTML = ms.map(m => `<label class="split-row"><input type="checkbox" data-u="${m.user_id}" ${S[m.user_id] ? 'checked' : ''}>${avatarHtml(m.profiles)}<span class="grow">${esc(nameOf(t, m.user_id))}</span><span class="mono sub">${S[m.user_id] && a ? fmt(each) : ''}</span></label>`).join('');
+        box.querySelectorAll('[data-u]').forEach(c => c.onchange = () => { if (c.checked) S[c.dataset.u] = 1; else delete S[c.dataset.u]; drawSplit(); });
+      } else if (mode === 'amount') {
+        const used = ms.reduce((s, m) => s + num(S[m.user_id]), 0), left = a - used;
+        box.innerHTML = ms.map(m => `<div class="split-row">${avatarHtml(m.profiles)}<span class="grow">${esc(nameOf(t, m.user_id))}</span><input class="input mono split-in" inputmode="decimal" data-u="${m.user_id}" value="${S[m.user_id] ?? ''}" placeholder="0"></div>`).join('')
+          + `<p class="sub split-left ${Math.abs(left) > 0.009 ? 'bad' : ''}" style="margin:0;font-size:13px">${Math.abs(left) <= 0.009 ? '✓ 金額剛好分完' : left > 0 ? `還有 ${fmt(left)} 沒分配` : `超過 ${fmt(-left)}`}</p>`;
+        box.querySelectorAll('[data-u]').forEach(i => i.oninput = () => {
+          S[i.dataset.u] = i.value;
+          const used2 = ms.reduce((s, m) => s + num(S[m.user_id]), 0), l2 = amt() - used2, p = box.querySelector('.split-left');
+          p.classList.toggle('bad', Math.abs(l2) > 0.009);
+          p.textContent = Math.abs(l2) <= 0.009 ? '✓ 金額剛好分完' : l2 > 0 ? `還有 ${fmt(l2)} 沒分配` : `超過 ${fmt(-l2)}`;
+        });
+      } else {
+        const sum = ms.reduce((s, m) => s + num(S[m.user_id]), 0);
+        box.innerHTML = ms.map(m => `<div class="split-row">${avatarHtml(m.profiles)}<span class="grow">${esc(nameOf(t, m.user_id))}<br><small class="sub mono">${sum && a ? fmt(a * num(S[m.user_id]) / sum) : ''}</small></span>
+          <span class="stepper"><button data-dec="${m.user_id}" aria-label="減一份">−</button><b>${num(S[m.user_id])}</b><button data-inc="${m.user_id}" aria-label="加一份">＋</button></span></div>`).join('');
+        box.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => { S[b.dataset.dec] = Math.max(0, num(S[b.dataset.dec]) - 1); drawSplit(); });
+        box.querySelectorAll('[data-inc]').forEach(b => b.onclick = () => { S[b.dataset.inc] = Math.min(99, num(S[b.dataset.inc]) + 1); drawSplit(); });
+      }
+    }
+    q('#xAmt').oninput = () => { if (mode !== 'amount') drawSplit(); else box2(); };
+    const box2 = () => { const i = q('#xSplit .split-in'); i?.dispatchEvent(new Event('input')); };
+    drawSplit();
+    q('[data-close]').onclick = close;
+    q('#xSave').onclick = async () => {
+      const err = q('#xErr'), a = amt(), c = curSel(), r = c === cur ? 1 : rate(); err.textContent = '';
+      if (a <= 0) { err.textContent = '請輸入金額'; return; }
+      if (!(r > 0)) { err.textContent = '請輸入匯率'; return; }
+      const title = q('#xTitle').value.trim() || catOf(v.category)[2];
+      let shares;
+      if (mode === 'personal') shares = { [me]: 1 };
+      else {
+        const S = vals[mode];
+        shares = Object.fromEntries(ms.map(m => [m.user_id, num(S[m.user_id])]).filter(([, x]) => x > 0));
+        if (!Object.keys(shares).length) { err.textContent = '請至少選一個人分攤'; return; }
+        if (mode === 'amount') { const used = Object.values(shares).reduce((s, x) => s + x, 0); if (Math.abs(used - a) > 0.009) { err.textContent = '每個人的金額加起來要等於總金額'; return; } }
+      }
+      const row = { title, amount: +a.toFixed(2), currency: c, rate: +r.toPrecision(10), category: v.category, day: +q('#xDay').value || null, paid_by: mode === 'personal' ? me : q('#xPaid').value, split_mode: mode, shares, note: q('#xNote').value.trim() || null, updated_at: new Date().toISOString() };
+      q('#xSave').disabled = true;
+      const { error } = e ? await sb.from('expenses').update(row).eq('id', e.id) : await sb.from('expenses').insert({ ...row, trip_id: t.id });
+      if (error) { q('#xSave').disabled = false; err.textContent = errText(error); return; }
+      store.set('st.cur.' + t.id, c);
+      await loadMoney(t.id); close(); rerenderTrip();
+    };
+    q('#xDel') && twoStep(q('#xDel'), '再按一次確認刪除', async () => {
+      const { error } = await sb.from('expenses').delete().eq('id', e.id);
+      if (error) throw error;
+      await loadMoney(t.id); close(); rerenderTrip();
+    });
+    if (!e) setTimeout(() => q('#xAmt').focus(), 60);
+  });
+}
+
 const ROLE = { owner: '團主', crew: '船員', passenger: '乘客' };
 screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
   const t = tripById(id);
@@ -1224,14 +1526,14 @@ screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
 <section class="screen">
   <div class="row" style="justify-content:space-between">${backBtn(t.star ? 'bank' : 'home')}${edit ? `<button class="icon-btn" id="editTrip" aria-label="編輯航程">${editIcon}</button>` : ''}</div>
   ${ticketHtml(t).replace(`<button class="ticket" data-trip="${t.id}">`, '<div class="ticket" style="cursor:default">').replace(/<\/button>$/, '</div>')}
-  <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('memo', `紀錄${memList(id).length ? '・' + memList(id).length : ''}`)}${tabBtn('crew', `船員・${t.trip_members.length}`)}</div>
-  ${tab === 'plan' ? plan : tab === 'memo' ? memoTabHtml(t, focus) : crew}
+  <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('memo', `紀錄${memList(id).length ? '・' + memList(id).length : ''}`)}${tabBtn('money', '帳本')}${tabBtn('crew', `船員・${t.trip_members.length}`)}</div>
+  ${tab === 'plan' ? plan : tab === 'memo' ? memoTabHtml(t, focus) : tab === 'money' ? moneyTabHtml(t) : crew}
 </section>`;
 };
 screens.trip.load = async ({ id }) => {
   if (!tripById(id)) await loadTrips();
   // 第一次進入這趟航程才重新讀取；之後切換分頁、天數靠即時同步保持最新
-  if (tripById(id) && (state.chan?.id !== id || !state.items[id] || state.mem[id] === undefined)) await Promise.all([loadItems(id), loadMemories(id)]);
+  if (tripById(id) && (state.chan?.id !== id || !state.items[id] || state.mem[id] === undefined || state.money[id] === undefined)) await Promise.all([loadItems(id), loadMemories(id), loadMoney(id)]);
 };
 screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
   const t = tripById(id);
@@ -1254,6 +1556,7 @@ screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
     return;
   }
   if (tab === 'memo') { mountMemoTab(t, focus); return; }
+  if (tab === 'money') { mountMoneyTab(t); return; }
   $('#inviteBtn') && ($('#inviteBtn').onclick = () => go('invite', { id }));
   $app.querySelectorAll('[data-role]').forEach(b => b.onclick = () => busy(b, async () => {
     const { error } = await sb.from('trip_members').update({ role: b.dataset.to }).eq('trip_id', id).eq('user_id', b.dataset.role);
@@ -1375,6 +1678,10 @@ function watchTrip(id) {
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'memories' }, onItems)
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'memory_likes' }, onItems)
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'memory_comments' }, onItems)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses', filter: `trip_id=eq.${id}` }, onItems)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'settlements', filter: `trip_id=eq.${id}` }, onItems)
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'expenses' }, onItems)
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'settlements' }, onItems)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'trips', filter: `id=eq.${id}` }, onTrip)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_members', filter: `trip_id=eq.${id}` }, onTrip)
     .subscribe();
@@ -1386,7 +1693,7 @@ function scheduleTripRefresh(id, trips) {
   refreshTimer = setTimeout(async () => {
     // 正在拖拉或正在填寫時先不刷新，結束後再補上
     if (drag.active || document.querySelector('.sheet')) { refreshPending = { id, trips: trips || refreshPending?.trips }; return; }
-    try { if (trips) await loadTrips(); await Promise.all([loadItems(id), loadMemories(id)]); } catch (e) { console.warn(e); return; }
+    try { if (trips) await loadTrips(); await Promise.all([loadItems(id), loadMemories(id), loadMoney(id)]); } catch (e) { console.warn(e); return; }
     const v = state.tripView;
     if (state.screen === 'trip' && v?.id === id) go('trip', v, { quiet: true });
   }, 300);
