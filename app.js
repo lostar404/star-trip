@@ -86,7 +86,6 @@ function errText(e) {
   if (m.includes('EXPIRED')) return '邀請碼已過期，請團主重新產生';
   if (m.includes('FULL')) return '這艘太空船已經滿員了，請聯絡團主';
   if (m.includes('NOT_OWNER')) return '只有團主可以這麼做';
-  if (m.includes('trips_from_code_check') || m.includes('trips_to_code_check')) return '地名格式不符：請先在 Supabase 執行 005_place_names.sql';
   if (m.includes('NO_SESSION')) return '登入失敗：請確認 Supabase 已關閉「Confirm email」';
   if (/Failed to fetch|NetworkError|network/i.test(m)) return '訊號中斷，請檢查網路後再試';
   return '發生錯誤，請稍後再試（' + m.slice(0, 80) + '）';
@@ -301,19 +300,6 @@ screens.setupName.mount = () => {
   });
 };
 
-// 機票上的地名：字體大小固定，最多 5 個中文字的「寬度」，英文、數字依實際寬度計算；超過顯示「…」
-const PLACE_MAX = 5;
-const PLACE_FONT = "700 17px 'Space Grotesk','Noto Sans TC',sans-serif";
-const measureCtx = document.createElement('canvas').getContext('2d');
-const charW = ch => { measureCtx.font = PLACE_FONT; return measureCtx.measureText(ch).width / measureCtx.measureText('中').width; };
-const placeWidth = s => [...s].reduce((w, ch) => w + charW(ch), 0);
-function placeShort(s) {
-  if (placeWidth(s) <= PLACE_MAX + 0.05) return s;
-  const room = PLACE_MAX - charW('…');
-  let out = '', w = 0;
-  for (const ch of s) { if (w + charW(ch) > room) break; out += ch; w += charW(ch); }
-  return out + '…';
-}
 function ticketHtml(t) {
   const st = tripStatus(t);
   const ms = t.trip_members || [];
@@ -322,8 +308,8 @@ function ticketHtml(t) {
   return `<button class="ticket" data-trip="${t.id}">
     <span class="stripe" style="background:${esc(t.color)}"></span>
     <span class="main">
-      <span class="route" aria-label="${esc(t.from_code)} 到 ${esc(t.to_code)}">${esc(placeShort(t.from_code))}
-        <svg width="22" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 7h30" stroke="#9D8CFF" stroke-width="2" stroke-dasharray="3 3" stroke-linecap="round"/><circle cx="38" cy="7" r="4.5" fill="${esc(t.color)}"/></svg>${esc(placeShort(t.to_code))}</span>
+      <span class="route">${esc(t.from_code)}
+        <svg width="22" height="14" viewBox="0 0 44 14" aria-hidden="true"><path d="M2 7h30" stroke="#9D8CFF" stroke-width="2" stroke-dasharray="3 3" stroke-linecap="round"/><circle cx="38" cy="7" r="4.5" fill="${esc(t.color)}"/></svg>${esc(t.to_code)}</span>
       <span class="name" style="display:block">${esc(t.name)}</span>
       <span class="date" style="display:block">${fmtRange(t.start_date, t.end_date)}</span>
     </span>
@@ -520,10 +506,9 @@ function tripFormHtml(t, { title, eyebrow, submit, back }) {
   <h1>${title}</h1>
   <div><label for="tName">航程名稱</label><input id="tName" class="input" maxlength="40" placeholder="例如：首爾吃吃喝喝" value="${esc(v.name)}"></div>
   <div class="row">
-    <div class="grow"><label for="tFrom">出發地</label><input id="tFrom" class="input" maxlength="12" placeholder="台北 或 TPE" value="${esc(v.from_code)}" style="font-weight:700"></div>
-    <div class="grow"><label for="tTo">目的地</label><input id="tTo" class="input" maxlength="12" placeholder="首爾 或 ICN" value="${esc(v.to_code)}" style="font-weight:700"></div>
+    <div class="grow"><label for="tFrom">出發地代碼</label><input id="tFrom" class="input mono" maxlength="3" value="${esc(v.from_code)}" autocapitalize="characters" style="letter-spacing:2px;font-weight:700"></div>
+    <div class="grow"><label for="tTo">目的地代碼</label><input id="tTo" class="input mono" maxlength="3" placeholder="ICN" value="${esc(v.to_code)}" autocapitalize="characters" style="letter-spacing:2px;font-weight:700"></div>
   </div>
-  <p class="hint" id="tPlaceHint">機票上可完整顯示 ${PLACE_MAX} 個中文字（英文以相同寬度計算），超過會顯示成「…」</p>
   <div><label for="tDates">旅行日期（選填）</label><button id="tDates" type="button" class="input date-field"></button>
     <input id="tStart" type="hidden" value="${esc(v.start_date || '')}"><input id="tEnd" type="hidden" value="${esc(v.end_date || '')}"></div>
   <div id="dayCountRow"><label for="tDays">天數（沒有填日期時使用）</label><input id="tDays" class="input" type="number" inputmode="numeric" min="1" max="60" value="${v.day_count || 1}"></div>
@@ -540,15 +525,7 @@ function mountTripForm(initialColor, onSubmit) {
     color = b.dataset.color;
     $app.querySelectorAll('.swatch').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
-  const placeHint = () => {
-    const over = [['出發地', '#tFrom'], ['目的地', '#tTo']].filter(([, sel]) => placeWidth($(sel).value.trim()) > PLACE_MAX + 0.05);
-    const h = $('#tPlaceHint');
-    h.classList.toggle('warn', over.length > 0);
-    h.textContent = over.length
-      ? `${over.map(([n, sel]) => `${n}在機票上會顯示成「${placeShort($(sel).value.trim())}」`).join('、')}，建議縮短到 ${PLACE_MAX} 個中文字以內`
-      : `機票上可完整顯示 ${PLACE_MAX} 個中文字（英文以相同寬度計算），超過會顯示成「…」`;
-  };
-  $('#tFrom').oninput = $('#tTo').oninput = placeHint; placeHint();
+  ['#tFrom', '#tTo'].forEach(s => { const i = $(s); i.oninput = () => { i.value = i.value.toUpperCase().replace(/[^A-Z]/g, ''); }; });
   const syncDays = () => {
     const a = $('#tStart').value, b = $('#tEnd').value;
     $('#dayCountRow').hidden = !!(a && b);
@@ -558,13 +535,11 @@ function mountTripForm(initialColor, onSubmit) {
   $('#tDates').onclick = () => rangePicker($('#tStart').value, $('#tEnd').value, (a, b) => { $('#tStart').value = a; $('#tEnd').value = b; syncDays(); });
   syncDays();
   $('#goBtn').onclick = e => busy(e.currentTarget, async () => {
-    // 純英文代號（例如 tpe）自動轉大寫；中文地名照原樣
-    const place = s => { const v = $(s).value.trim().replace(/\s+/g, ' '); return /^[a-z]{3}$/i.test(v) ? v.toUpperCase() : v; };
-    const name = $('#tName').value.trim(), from = place('#tFrom'), to = place('#tTo');
+    const name = $('#tName').value.trim(), from = $('#tFrom').value, to = $('#tTo').value;
     const start = $('#tStart').value || null, end = $('#tEnd').value || null;
     const days = Math.round(+$('#tDays').value || 1);
     if (!name) throw new UErr('請輸入航程名稱');
-    if (!from || !to) throw new UErr('請填出發地和目的地，中文地名或機場代號都可以');
+    if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw new UErr('出發地和目的地請填 3 個英文字母的代碼，例如 TPE、ICN');
     if (start && end && end < start) throw new UErr('回程日不能早於出發日');
     if (start && end && (new Date(end) - new Date(start)) / 86400000 + 1 > 60) throw new UErr('一趟航程最多 60 天');
     if (days < 1 || days > 60) throw new UErr('天數請填 1 到 60');
