@@ -112,8 +112,12 @@ async function copyText(text, okMsg = '已複製') {
   try { await navigator.clipboard.writeText(text); toast(okMsg); }
   catch { prompt('請手動複製：', text); }
 }
+// 頭像：選了太空動物就顯示圖片，沒選就用暱稱第一個字＋代表色
+const AVATARS = ['cat', 'bunny', 'shiba', 'penguin', 'panda', 'fox', 'otter', 'sheep', 'chick', 'whale', 'bear', 'penguin2'];
+const avatarSrc = n => `avatars/${String(n).padStart(2, '0')}-${AVATARS[n - 1]}.webp`;
 function avatarHtml(p, cls = '') {
   const name = p?.nickname || '?';
+  if (p?.avatar >= 1 && p.avatar <= AVATARS.length) return `<span class="avatar img ${cls}" style="background-image:url(${avatarSrc(p.avatar)})" role="img" aria-label="${esc(name)}"></span>`;
   return `<span class="avatar ${cls}" style="background:${esc(p?.color || '#B9AEFF')}">${esc([...name][0])}</span>`;
 }
 const backBtn = to => `<button class="icon-btn" data-back="${to}" aria-label="返回"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>`;
@@ -160,7 +164,7 @@ async function loadProfile() {
 }
 async function loadTrips() {
   const { data, error } = await sb.from('trips')
-    .select('*,trip_members(role,user_id,joined_at,profiles(nickname,color))')
+    .select('*,trip_members(role,user_id,joined_at,profiles(*))')
     .order('created_at', { ascending: false });
   if (error) throw error;
   state.trips = data || [];
@@ -927,9 +931,9 @@ const thumbPath = p => p.replace(/\.jpg$/, '_t.jpg');
 // state.mem[航程 id] = { list, likes: {紀錄 id: [user id]}, comments: {紀錄 id: [留言]} }；null 代表資料庫還沒設定好
 async function loadMemories(id) {
   const [m, l, c] = await Promise.all([
-    sb.from('memories').select('*,profiles:created_by(nickname,color)').eq('trip_id', id).order('day').order('created_at'),
+    sb.from('memories').select('*,profiles:created_by(*)').eq('trip_id', id).order('day').order('created_at'),
     sb.from('memory_likes').select('memory_id,user_id').eq('trip_id', id),
-    sb.from('memory_comments').select('id,memory_id,user_id,body,created_at,profiles(nickname,color)').eq('trip_id', id).order('created_at'),
+    sb.from('memory_comments').select('id,memory_id,user_id,body,created_at,profiles(*)').eq('trip_id', id).order('created_at'),
   ]);
   const err = m.error || l.error || c.error;
   if (err) { if (/memories|memory_|schema cache|does not exist/i.test(err.message)) { state.mem[id] = null; return; } throw err; }
@@ -1148,7 +1152,7 @@ function memDetailSheet(t, mid) {
       const body = q('#cIn').value.trim();
       if (!body) return;
       q('#cSend').disabled = true;
-      const { data, error } = await sb.from('memory_comments').insert({ memory_id: mid, trip_id: t.id, body }).select('id,memory_id,user_id,body,created_at,profiles(nickname,color)').single();
+      const { data, error } = await sb.from('memory_comments').insert({ memory_id: mid, trip_id: t.id, body }).select('id,memory_id,user_id,body,created_at,profiles(*)').single();
       q('#cSend').disabled = false;
       if (error) { toast(errText(error)); return; }
       (state.mem[t.id].comments[mid] ||= []).push(data);
@@ -1571,7 +1575,7 @@ screens.profile = () => {
 <section class="screen">
   <div>${backBtn('home')}</div>
   <p class="eyebrow">PROFILE</p>
-  <div class="row">${avatarHtml(state.profile, 'lg')}<div class="grow"><h1 style="font-size:24px">${esc(state.profile.nickname)}</h1><span class="sub">${state.trips.length} 趟航程</span></div></div>
+  <div class="row"><button class="avatar-edit" id="pickAvatar" aria-label="更換頭像">${avatarHtml(state.profile, 'lg')}<span class="avatar-edit-badge" aria-hidden="true">✎</span></button><div class="grow"><h1 style="font-size:24px">${esc(state.profile.nickname)}</h1><span class="sub">${state.trips.length} 趟航程</span></div></div>
   <div><label for="nick">暱稱</label><div class="row"><input id="nick" class="input grow" maxlength="20" value="${esc(state.profile.nickname)}"><button class="btn sec" id="saveNick" style="width:auto;padding:0 18px">儲存</button></div></div>
   <div class="card gold" style="text-align:center">
     <div class="sub">我的星際編號</div>
@@ -1592,6 +1596,7 @@ screens.profile.mount = () => {
     $('#cp').onclick = () => copyText(fmtId(code), '星際編號已複製');
     $('#img').onclick = () => saveIdImage(code);
   }
+  $('#pickAvatar').onclick = () => avatarSheet();
   $('#saveNick').onclick = e => busy(e.currentTarget, async () => {
     const nick = $('#nick').value.trim();
     if (!nick) throw new UErr('暱稱不能是空的');
@@ -1606,6 +1611,32 @@ screens.profile.mount = () => {
     go('start');
   });
 };
+
+// 選頭像
+function avatarSheet() {
+  let cur = state.profile.avatar || 0;
+  openSheet(`<p class="eyebrow">AVATAR</p><h1 style="font-size:24px">選擇頭像</h1>
+    <div class="avatar-grid" role="radiogroup" aria-label="頭像">
+      <button class="avatar-opt" data-a="0" aria-label="用暱稱第一個字">${avatarHtml({ ...state.profile, avatar: null }, 'xl')}</button>
+      ${AVATARS.map((_, k) => `<button class="avatar-opt" data-a="${k + 1}" aria-label="太空動物 ${k + 1}"><img src="${avatarSrc(k + 1)}" alt="" width="128" height="128"></button>`).join('')}
+    </div>
+    <p class="err" id="aErr"></p>
+    <button class="btn" id="aSave">使用這個頭像</button>
+    <button class="btn sec" data-close>取消</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    const mark = () => el.querySelectorAll('[data-a]').forEach(b => b.setAttribute('aria-checked', +b.dataset.a === cur));
+    el.querySelectorAll('[data-a]').forEach(b => { b.setAttribute('role', 'radio'); b.onclick = () => { cur = +b.dataset.a; mark(); }; });
+    mark();
+    q('[data-close]').onclick = close;
+    q('#aSave').onclick = async () => {
+      q('#aSave').disabled = true; q('#aErr').textContent = '';
+      const { data, error } = await sb.from('profiles').update({ avatar: cur || null }).eq('id', state.user.id).select().single();
+      if (error) { q('#aSave').disabled = false; q('#aErr').textContent = /avatar/.test(error.message) ? '頭像功能還沒啟用：請先在 Supabase 執行 007_avatars.sql' : errText(error); return; }
+      state.profile = data; close();
+      await loadTrips(); toast('頭像已更新'); go('profile', {}, { quiet: true });
+    };
+  });
+}
 
 // 星際編號存成圖片
 function saveIdImage(code) {
