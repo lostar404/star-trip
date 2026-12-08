@@ -169,9 +169,6 @@ async function loadTrips() {
   if (e2) console.warn('stars', e2.message);
   const byTrip = new Map((stars || []).map(x => [x.trip_id, x]));
   state.trips.forEach(t => { t.star = byTrip.get(t.id) || null; });
-  const done = state.trips.filter(t => t.star).length;
-  const badge = document.getElementById('bankBadge');
-  badge.hidden = !done; badge.textContent = done;
 }
 const tripById = id => state.trips.find(t => t.id === id);
 const myRole = t => t?.trip_members?.find(m => m.user_id === state.user.id)?.role;
