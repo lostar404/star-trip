@@ -305,8 +305,10 @@ screens.setupName.mount = () => {
 function ticketHtml(t) {
   const st = tripStatus(t);
   const ms = t.trip_members || [];
-  const shown = ms.slice(0, 3).map(m => avatarHtml(m.profiles)).join('');
-  const more = ms.length > 3 ? `<span class="avatar" style="background:var(--line);color:var(--text)">+${ms.length - 3}</span>` : '';
+  // 機票右側最多放 3 顆：超過 3 人時顯示 2 位＋「+N」
+  const cut = ms.length > 3 ? 2 : 3;
+  const shown = ms.slice(0, cut).map(m => avatarHtml(m.profiles)).join('');
+  const more = ms.length > 3 ? `<span class="avatar" style="background:var(--line);color:var(--text)">+${ms.length - cut}</span>` : '';
   return `<button class="ticket" data-trip="${t.id}">
     <span class="stripe" style="background:${esc(t.color)}"></span>
     <span class="main">
