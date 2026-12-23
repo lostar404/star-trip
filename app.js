@@ -12,7 +12,7 @@ const NO_NAV = new Set(['privacy', 'guest', 'start', 'issued', 'recover', 'setup
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
-const state = { user: null, profile: null, trips: [], screen: null, cleanup: null, dropId: null, items: {}, mem: {}, money: {}, chan: null, tripView: null };
+const state = { user: null, profile: null, trips: [], screen: null, cleanup: null, dropId: null, items: {}, mem: {}, money: {}, check: {}, requests: [], offline: false, chan: null, tripView: null };
 
 // ===== 小工具 =====
 // 給使用者看的提示（直接顯示訊息內容）
@@ -87,7 +87,8 @@ function errText(e) {
   if (m.includes('FULL')) return '這艘太空船已經滿員了，請聯絡團主';
   if (m.includes('NOT_OWNER')) return '只有團主可以這麼做';
   if (m.includes('NO_SESSION')) return '登入失敗：請確認 Supabase 已關閉「Confirm email」';
-  if (/Failed to fetch|NetworkError|network/i.test(m)) return '訊號中斷，請檢查網路後再試';
+  if (isNetErr(m)) return state.offline ? '目前離線，連上網路後再試' : '訊號中斷，請檢查網路後再試';
+  if (m.includes('PENDING')) return '已送出加入申請，等團主同意';
   return '發生錯誤，請稍後再試（' + m.slice(0, 80) + '）';
 }
 // 按鈕執行中鎖住，錯誤顯示在 .err
@@ -157,22 +158,43 @@ async function recover(code) {
   }
   throw new UErr('找不到這組星際編號，請確認有沒有打錯');
 }
+
+// ===== 離線：每次成功讀到的資料存一份在手機上；沒網路時改用上次的資料，只能看不能改 =====
+const isNetErr = e => /Failed to fetch|NetworkError|Load failed|network|fetch failed/i.test(String(e?.message || e || ''));
+function snapSave(k, v) { try { localStorage.setItem('st.c.' + k, JSON.stringify(v)); } catch { } }
+function snapLoad(k) { try { return JSON.parse(localStorage.getItem('st.c.' + k)); } catch { return null; } }
+function goneOffline() { if (state.offline) return; state.offline = true; document.body.classList.add('offline'); }
+addEventListener('offline', goneOffline);
+addEventListener('online', () => {
+  if (!state.offline) return;
+  state.offline = false; document.body.classList.remove('offline');
+  toast('已恢復連線');
+  if (!state.user) return;
+  loadTrips().then(() => { const v = state.tripView; if (state.screen === 'trip' && v) scheduleTripRefresh(v.id, true); else if (state.screen === 'home') go('home', {}, { quiet: true }); }).catch(() => { });
+});
 async function loadProfile() {
   const { data, error } = await sb.from('profiles').select('*').eq('id', state.user.id).maybeSingle();
-  if (error) throw error;
-  state.profile = data;
+  if (error) { if (isNetErr(error) && snapLoad('profile')) { state.profile = snapLoad('profile'); goneOffline(); return; } throw error; }
+  state.profile = data; if (data) snapSave('profile', data);
 }
 async function loadTrips() {
   const { data, error } = await sb.from('trips')
     .select('*,trip_members(role,user_id,joined_at,profiles(*))')
     .order('created_at', { ascending: false });
-  if (error) throw error;
+  if (error) {
+    if (isNetErr(error) && snapLoad('trips')) { state.trips = snapLoad('trips'); state.requests = snapLoad('requests') || []; goneOffline(); return; }
+    throw error;
+  }
   state.trips = data || [];
   // 自己畫的星星（每個人各自一顆）；還沒建立星星資料表時不影響其他功能
   const { data: stars, error: e2 } = await sb.from('stars').select('trip_id,thumb,created_at,updated_at');
   if (e2) console.warn('stars', e2.message);
   const byTrip = new Map((stars || []).map(x => [x.trip_id, x]));
   state.trips.forEach(t => { t.star = byTrip.get(t.id) || null; });
+  // 加入申請：別人申請加入我的航程、我申請加入別人的；還沒建立資料表時不影響其他功能
+  const { data: reqs, error: e3 } = await sb.from('join_requests').select('trip_id,user_id,trip_name,created_at,profiles(*)').order('created_at');
+  state.requests = e3 ? [] : reqs || [];
+  snapSave('trips', state.trips); snapSave('requests', state.requests);
 }
 const tripById = id => state.trips.find(t => t.id === id);
 const myRole = t => t?.trip_members?.find(m => m.user_id === state.user.id)?.role;
@@ -396,7 +418,7 @@ function vialsHtml(trips, { mini = false, sel = null } = {}) {
 
 screens.home = () => {
   const active = state.trips.filter(t => !t.star);
-  const unread = notices().filter(n => n.unread).length;
+  const unread = notices().filter(n => n.unread).length + incomingReqs().length;
   return `
 <section class="screen">
   <div class="planet" aria-hidden="true"></div>
@@ -413,6 +435,7 @@ screens.home = () => {
     <button class="btn" id="newBtn" style="width:auto;height:46px;padding:0 16px;font-size:16px;border-radius:16px">＋ 新航程</button>
   </div>
   <span class="sub">待發射・${active.length} 張登機證</span>
+  ${outgoingReqs().length ? `<div class="card"><b>等待團主同意</b>${outgoingReqs().map(r => `<div class="member"><span class="grow">「${esc(r.trip_name)}」<br><span class="sub" style="font-size:11px">${timeAgo(r.created_at)} 送出申請</span></span><button class="chip" data-cancelreq="${r.trip_id}" style="cursor:pointer;background:transparent">取消申請</button></div>`).join('')}</div>` : ''}
   ${active.length ? active.map(ticketHtml).join('') : `<div class="empty">還沒有任何航程<br>按「＋ 新航程」建立第一張機票，<br>或點右上角的掃碼圖示，輸入朋友給的邀請碼</div>`}
 </section>`;
 };
@@ -420,6 +443,11 @@ screens.home.mount = () => {
   $('#meBtn').onclick = () => go('profile');
   $('#newBtn').onclick = () => go('newTrip');
   $('#bellBtn').onclick = () => go('notices');
+  $app.querySelectorAll('[data-cancelreq]').forEach(b => twoStep(b, '再按一次取消', async () => {
+    const { error } = await sb.from('join_requests').delete().eq('trip_id', b.dataset.cancelreq).eq('user_id', state.user.id);
+    if (error) throw error;
+    await loadTrips(); go('home', {}, { quiet: true });
+  }));
   $('#joinBtn').onclick = () => go('scan');
 };
 
@@ -693,13 +721,14 @@ screens.notices = () => {
   <div>${backBtn('home')}</div>
   <p class="eyebrow">NOTIFICATIONS</p>
   <h1>通知</h1>
+  ${incomingReqs().length ? `<div class="card"><b>加入申請</b>${incomingReqs().map(r => reqRowHtml(r, true)).join('')}</div>` : ''}
   ${list.length ? list.map(n => `<button class="card" data-trip="${n.trip.id}" style="display:flex;gap:12px;align-items:center;text-align:left;color:var(--text);cursor:pointer;${n.unread ? 'border-color:var(--coral)' : ''}">
       ${avatarHtml(n.who)}<span class="grow"><b>${esc(n.who?.nickname)}</b> 登上了「${esc(n.trip.name)}」<br><span class="sub">${new Date(n.at).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></span>
       ${n.unread ? '<span class="chip" style="border-color:var(--coral);color:var(--coral)">新</span>' : ''}</button>`).join('')
       : '<div class="empty">目前沒有通知<br>朋友用邀請碼登上你的航程時，會出現在這裡</div>'}
 </section>`;
 };
-screens.notices.mount = () => { store.set('st.noticeSeen.' + state.user.id, new Date().toISOString()); };
+screens.notices.mount = () => { store.set('st.noticeSeen.' + state.user.id, new Date().toISOString()); bindRequests($app, () => go('notices', {}, { quiet: true })); };
 
 // ===== 日期區間選擇：在同一個月曆上先點出發日、再點回程日 =====
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -808,6 +837,21 @@ screens.newTrip.mount = () => mountTripForm(TRIP_COLORS[0], async v => {
   await loadTrips();
   go('invite', { id });
 });
+// ===== 加入審核 =====
+const incomingReqs = (tripId) => (state.requests || []).filter(r => r.user_id !== state.user.id && (!tripId || r.trip_id === tripId));
+const outgoingReqs = () => (state.requests || []).filter(r => r.user_id === state.user.id);
+const reqRowHtml = (r, showTrip) => `<div class="member">${avatarHtml(r.profiles)}<span class="grow"><b>${esc(r.profiles?.nickname || '有人')}</b> 想加入${showTrip ? `「${esc(r.trip_name)}」` : ''}<br><span class="sub" style="font-size:11px">${timeAgo(r.created_at)}</span></span>
+  <button class="chip req-no" data-answer="${r.trip_id}|${r.user_id}|0">拒絕</button><button class="chip req-ok" data-answer="${r.trip_id}|${r.user_id}|1">同意</button></div>`;
+function bindRequests(root, after) {
+  root.querySelectorAll('[data-answer]').forEach(b => b.onclick = async () => {
+    const [trip, user, ok] = b.dataset.answer.split('|');
+    b.disabled = true;
+    const { error } = await sb.rpc('answer_request', { p_trip: trip, p_user: user, p_ok: ok === '1' });
+    if (error) { b.disabled = false; toast(errText(error)); return; }
+    await loadTrips(); toast(ok === '1' ? '已同意，對方登上航程了' : '已拒絕申請'); after();
+  });
+}
+
 // 船員區塊（航程設定頁）：我的星星、船員名單與角色、邀請、刪除／退出
 function crewHtml(t) {
   const role = myRole(t);
@@ -821,11 +865,23 @@ function crewHtml(t) {
         ? `<button class="chip" data-role="${m.user_id}" data-to="${m.role === 'crew' ? 'passenger' : 'crew'}" style="background:transparent;cursor:pointer;min-height:32px">${ROLE[m.role]} ⇄</button>`
         : `<span class="chip">${ROLE[m.role]}</span>`}</div>`).join('')}
   </div>
+  ${role === 'owner' ? `<div class="card">
+    <label class="switch-row"><span class="grow"><b>加入需要我同意</b><br><span class="sub" style="font-size:12px">開啟後，朋友用邀請碼只會送出申請，你同意了才會登上航程</span></span>
+      <input type="checkbox" id="needApprove" class="switch" ${t.join_approval ? 'checked' : ''}></label>
+    ${incomingReqs(t.id).length ? `<p class="eyebrow" style="margin:10px 0 0">等待同意・${incomingReqs(t.id).length}</p>${incomingReqs(t.id).map(r => reqRowHtml(r, false)).join('')}` : ''}
+  </div>` : ''}
   <p class="err"></p>
   ${role === 'owner' ? '<button class="btn sec danger" id="delBtn">刪除航程</button>' : '<button class="btn sec danger" id="leaveBtn">退出航程</button>'}`;
 }
 function mountCrew(t) {
   const id = t.id;
+  bindRequests($app, () => go('editTrip', { id }, { quiet: true }));
+  $('#needApprove') && ($('#needApprove').onchange = async e => {
+    const on = e.target.checked;
+    const { error } = await sb.from('trips').update({ join_approval: on }).eq('id', id);
+    if (error) { e.target.checked = !on; toast(/join_approval|schema cache/i.test(error.message) ? '加入審核還沒啟用：請先在 Supabase 執行 011_checklist_approval.sql' : errText(error)); return; }
+    await loadTrips(); toast(on ? '之後的加入都要經過你同意' : '已關閉加入審核');
+  });
   $('#inviteBtn') && ($('#inviteBtn').onclick = () => go('invite', { id }));
   $app.querySelectorAll('[data-role]').forEach(b => b.onclick = () => busy(b, async () => {
     const { error } = await sb.from('trip_members').update({ role: b.dataset.to }).eq('trip_id', id).eq('user_id', b.dataset.role);
@@ -949,8 +1005,8 @@ const mapsUrl = it => 'https://www.google.com/maps/search/?api=1&query=' + encod
 const canEdit = t => ['owner', 'crew'].includes(myRole(t));
 async function loadItems(id) {
   const { data, error } = await sb.from('trip_items').select('*').eq('trip_id', id).order('day').order('position');
-  if (error) throw error;
-  state.items[id] = data || [];
+  if (error) { if (isNetErr(error)) { state.items[id] = snapLoad('items.' + id) || []; goneOffline(); return; } throw error; }
+  state.items[id] = data || []; snapSave('items.' + id, state.items[id]);
 }
 // 天數：有日期就用日期算，沒有就用自訂天數；有景點排在更後面的天，也一起顯示
 function tripDays(t) {
@@ -1048,11 +1104,16 @@ async function loadMemories(id) {
     sb.from('memory_comments').select('id,memory_id,user_id,body,created_at,profiles(*)').eq('trip_id', id).order('created_at'),
   ]);
   const err = m.error || l.error || c.error;
-  if (err) { if (/memories|memory_|schema cache|does not exist/i.test(err.message)) { state.mem[id] = null; return; } throw err; }
+  if (err) {
+    if (isNetErr(err)) { state.mem[id] = snapLoad('mem.' + id) || { list: [], likes: {}, comments: {} }; goneOffline(); return; }
+    if (/memories|memory_|schema cache|does not exist/i.test(err.message)) { state.mem[id] = null; return; }
+    throw err;
+  }
   const likes = {}, comments = {};
   l.data.forEach(x => (likes[x.memory_id] ||= []).push(x.user_id));
   c.data.forEach(x => (comments[x.memory_id] ||= []).push(x));
   state.mem[id] = { list: m.data, likes, comments };
+  snapSave('mem.' + id, state.mem[id]);
 }
 const memList = id => state.mem[id]?.list || [];
 const memById = (id, mid) => memList(id).find(m => m.id === mid);
@@ -1342,8 +1403,13 @@ async function loadMoney(id) {
     sb.from('settlements').select('*').eq('trip_id', id).order('created_at', { ascending: false }),
   ]);
   const err = e.error || s.error;
-  if (err) { if (/expenses|settlements|schema cache|does not exist/i.test(err.message)) { state.money[id] = null; return; } throw err; }
+  if (err) {
+    if (isNetErr(err)) { state.money[id] = snapLoad('money.' + id) || { list: [], settles: [] }; goneOffline(); return; }
+    if (/expenses|settlements|schema cache|does not exist/i.test(err.message)) { state.money[id] = null; return; }
+    throw err;
+  }
   state.money[id] = { list: e.data.map(x => ({ ...x, amount: num(x.amount), rate: num(x.rate) })), settles: s.data.map(x => ({ ...x, amount: num(x.amount) })) };
+  snapSave('money.' + id, state.money[id]);
 }
 const baseCur = t => t.base_currency || 'TWD';
 // 一筆花費每個人該負擔多少（結算幣別）
@@ -1843,9 +1909,90 @@ async function snapSheet(trips, files) {
   });
 }
 
+// ===== 行前清單：大家共用的待辦／打包清單，所有成員都能打勾 =====
+const CHECK_PRESETS = ['護照', '機票／登機證', '換匯', '網卡／漫遊', '旅遊保險', '充電器', '行動電源', '轉接頭', '常備藥', '盥洗用品', '換洗衣物', '雨具', '訂住宿', '訂交通票券'];
+async function loadChecklist(id) {
+  const { data, error } = await sb.from('checklist_items').select('*').eq('trip_id', id).order('position');
+  if (error) {
+    if (isNetErr(error)) { state.check[id] = snapLoad('check.' + id) || []; goneOffline(); return; }
+    if (/checklist_items|schema cache|does not exist/i.test(error.message)) { state.check[id] = null; return; }
+    throw error;
+  }
+  state.check[id] = data; snapSave('check.' + id, data);
+}
+const checkList = id => state.check[id] || [];
+function checkTabHtml(t) {
+  const L = state.check[t.id];
+  if (L === null) return '<div class="empty">行前清單還沒啟用<br>請先在 Supabase 執行 011_checklist_approval.sql</div>';
+  if (!L) return '<div class="empty">載入中…</div>';
+  const todo = L.filter(i => !i.done), done = L.filter(i => i.done);
+  const have = new Set(L.map(i => i.title));
+  const presets = CHECK_PRESETS.filter(p => !have.has(p));
+  const row = i => `<div class="chk${i.done ? ' done' : ''}" data-chk="${i.id}">
+      <button class="chk-box" data-toggle="${i.id}" role="checkbox" aria-checked="${i.done}" aria-label="${esc(i.title)}">${i.done ? '✓' : ''}</button>
+      <span class="chk-title">${esc(i.title)}</span>
+      ${i.assignee ? `<span class="chk-who">${avatarOf(t, i.assignee)}</span>` : ''}
+    </div>`;
+  return `
+  ${L.length ? `<div class="chk-progress"><div><b>${done.length}</b> / ${L.length} 完成</div><span><i style="width:${Math.round(done.length / L.length * 100)}%"></i></span></div>` : ''}
+  <div class="row"><input id="chkNew" class="input grow" maxlength="80" placeholder="新增一項，例如：買 SIM 卡" enterkeyhint="done"><button class="btn" id="chkAdd" style="width:auto;padding:0 18px;white-space:nowrap;flex-shrink:0">加入</button></div>
+  ${presets.length ? `<details class="chk-presets" ${L.length ? '' : 'open'}><summary>常用項目（點一下加入）</summary><div class="cat-chips">${presets.map(p => `<button class="food-chip" data-preset="${esc(p)}">＋ ${esc(p)}</button>`).join('')}</div></details>` : ''}
+  ${todo.length ? `<div class="chk-list">${todo.map(row).join('')}</div>` : L.length ? '<div class="card" style="text-align:center"><b>🎉 全部準備好了</b></div>' : '<div class="empty">還沒有任何項目<br>出發前要準備的東西，大家一起列在這裡</div>'}
+  ${done.length ? `<p class="eyebrow" style="margin-top:6px">已完成・${done.length}</p><div class="chk-list">${done.map(row).join('')}</div>` : ''}
+  <p class="sub" style="font-size:12px;text-align:center;margin:0">點項目可以改名稱、指定誰負責</p>`;
+}
+function mountCheckTab(t) {
+  const id = t.id;
+  const add = async titles => {
+    titles = titles.map(s => s.trim()).filter(Boolean);
+    if (!titles.length) return;
+    const last = checkList(id).reduce((m, i) => Math.max(m, i.position), 0);
+    const rows = titles.map((title, k) => ({ trip_id: id, title, position: last + POS_STEP * (k + 1) }));
+    const { error } = await sb.from('checklist_items').insert(rows);
+    if (error) { toast(errText(error)); return; }
+    await loadChecklist(id); rerenderTrip();
+    setTimeout(() => $('#chkNew')?.focus(), 30);
+  };
+  $('#chkAdd') && ($('#chkAdd').onclick = () => { const v = $('#chkNew').value; $('#chkNew').value = ''; add([v]); });
+  $('#chkNew') && ($('#chkNew').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) $('#chkAdd').click(); });
+  $app.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => add([b.dataset.preset]));
+  $app.querySelectorAll('[data-toggle]').forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    const it = checkList(id).find(i => i.id === b.dataset.toggle);
+    it.done = !it.done; rerenderTrip();   // 先更新畫面
+    const { error } = await sb.from('checklist_items').update({ done: it.done, updated_at: new Date().toISOString() }).eq('id', it.id);
+    if (error) { toast(errText(error)); await loadChecklist(id); rerenderTrip(); }
+  });
+  $app.querySelectorAll('[data-chk]').forEach(el => el.onclick = () => checkSheet(t, checkList(id).find(i => i.id === el.dataset.chk)));
+}
+function checkSheet(t, it) {
+  openSheet(`<p class="eyebrow">CHECKLIST</p><h1 style="font-size:24px">編輯項目</h1>
+    <div><label for="ckTitle">項目</label><input id="ckTitle" class="input" maxlength="80" value="${esc(it.title)}"></div>
+    <div><label for="ckWho">誰負責（選填）</label><select id="ckWho" class="input"><option value="">不指定</option>${t.trip_members.map(m => `<option value="${m.user_id}" ${m.user_id === it.assignee ? 'selected' : ''}>${esc(nameOf(t, m.user_id))}</option>`).join('')}</select></div>
+    <p class="err" id="ckErr"></p>
+    <button class="btn" id="ckSave">儲存</button>
+    <button class="btn sec danger" id="ckDel">刪除這項</button>
+    <button class="btn sec" data-close>取消</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    q('[data-close]').onclick = close;
+    q('#ckSave').onclick = async () => {
+      const title = q('#ckTitle').value.trim();
+      if (!title) { q('#ckErr').textContent = '請輸入項目名稱'; return; }
+      const { error } = await sb.from('checklist_items').update({ title, assignee: q('#ckWho').value || null, updated_at: new Date().toISOString() }).eq('id', it.id);
+      if (error) { q('#ckErr').textContent = errText(error); return; }
+      await loadChecklist(t.id); close(); rerenderTrip();
+    };
+    twoStep(q('#ckDel'), '再按一次確認刪除', async () => {
+      const { error } = await sb.from('checklist_items').delete().eq('id', it.id);
+      if (error) throw error;
+      await loadChecklist(t.id); close(); rerenderTrip();
+    });
+  });
+}
+
 const ROLE = { owner: '團主', crew: '船員', passenger: '乘客' };
 screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
-  if (!['plan', 'memo', 'money'].includes(tab)) tab = 'plan';
+  if (!['plan', 'memo', 'money', 'check'].includes(tab)) tab = 'plan';
   const t = tripById(id);
   if (!t) return `<section class="screen">${backBtn('home')}<div class="empty">找不到這趟航程，可能已被刪除或你已退出</div></section>`;
   const role = myRole(t), edit = canEdit(t), days = tripDays(t);
@@ -1876,17 +2023,17 @@ screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
     <span class="crew-more" hidden>…</span>
     <svg class="crew-go" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
   </button>
-  <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('memo', `紀錄${memList(id).length ? '・' + memList(id).length : ''}`)}${tabBtn('money', '帳本')}</div>
-  ${tab === 'memo' ? memoTabHtml(t, focus, day) : tab === 'money' ? moneyTabHtml(t) : plan}
+  <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('memo', `紀錄${memList(id).length ? '・' + memList(id).length : ''}`)}${tabBtn('money', '帳本')}${tabBtn('check', checkList(id).length ? `清單 ${checkList(id).filter(i => i.done).length}/${checkList(id).length}` : '清單')}</div>
+  ${tab === 'memo' ? memoTabHtml(t, focus, day) : tab === 'money' ? moneyTabHtml(t) : tab === 'check' ? checkTabHtml(t) : plan}
 </section>`;
 };
 screens.trip.load = async ({ id }) => {
   if (!tripById(id)) await loadTrips();
   // 第一次進入這趟航程才重新讀取；之後切換分頁、天數靠即時同步保持最新
-  if (tripById(id) && (state.chan?.id !== id || !state.items[id] || state.mem[id] === undefined || state.money[id] === undefined)) await Promise.all([loadItems(id), loadMemories(id), loadMoney(id)]);
+  if (tripById(id) && (state.chan?.id !== id || !state.items[id] || state.mem[id] === undefined || state.money[id] === undefined || state.check[id] === undefined)) await Promise.all([loadItems(id), loadMemories(id), loadMoney(id), loadChecklist(id)]);
 };
 screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
-  if (!['plan', 'memo', 'money'].includes(tab)) tab = 'plan';
+  if (!['plan', 'memo', 'money', 'check'].includes(tab)) tab = 'plan';
   const t = tripById(id);
   if (!t) return;
   day = Math.min(Math.max(1, +day || 1), tripDays(t));
@@ -1910,6 +2057,7 @@ screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
   }
   if (tab === 'memo') { mountMemoTab(t, focus, day); return; }
   if (tab === 'money') { mountMoneyTab(t); return; }
+  if (tab === 'check') { mountCheckTab(t); return; }
 };
 
 // ===== 長按拖拉排序（也可以拖到上方的天數，換到別天） =====
@@ -2017,6 +2165,8 @@ function watchTrip(id) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'settlements', filter: `trip_id=eq.${id}` }, onItems)
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'expenses' }, onItems)
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'settlements' }, onItems)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'checklist_items', filter: `trip_id=eq.${id}` }, onItems)
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'checklist_items' }, onItems)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'trips', filter: `id=eq.${id}` }, onTrip)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_members', filter: `trip_id=eq.${id}` }, onTrip)
     .subscribe();
@@ -2028,7 +2178,7 @@ function scheduleTripRefresh(id, trips) {
   refreshTimer = setTimeout(async () => {
     // 正在拖拉或正在填寫時先不刷新，結束後再補上
     if (drag.active || document.querySelector('.sheet')) { refreshPending = { id, trips: trips || refreshPending?.trips }; return; }
-    try { if (trips) await loadTrips(); await Promise.all([loadItems(id), loadMemories(id), loadMoney(id)]); } catch (e) { console.warn(e); return; }
+    try { if (trips) await loadTrips(); await Promise.all([loadItems(id), loadMemories(id), loadMoney(id), loadChecklist(id)]); } catch (e) { console.warn(e); return; }
     const v = state.tripView;
     if (state.screen === 'trip' && v?.id === id) go('trip', v, { quiet: true });
   }, 300);
@@ -2070,6 +2220,7 @@ screens.join.mount = ({ code = '' }) => {
     if (!found) return check();
     busy(btn, async () => {
       const { data, error } = await sb.rpc('join_trip', { p_code: inp.value });
+      if (error && /PENDING/.test(error.message)) { await loadTrips(); toast('已送出加入申請，等團主同意'); return go('home'); }
       if (error) throw error;
       await loadTrips();
       if (found.already_member) return go('trip', { id: data });
@@ -2471,8 +2622,15 @@ async function go(name, params = {}, opts = {}) {
   sc.mount?.(params, extra);
 }
 
+// 背景先存一份還沒完成的航程行程和清單，之後沒網路也能看
+function prefetchOffline() {
+  if (state.offline) return;
+  state.trips.filter(t => !t.star).reduce((p, t) => p.then(() => Promise.all([
+    state.items[t.id] ? null : loadItems(t.id), state.check[t.id] !== undefined ? null : loadChecklist(t.id)]).catch(() => { })), Promise.resolve());
+}
 async function afterLogin() {
   try { await loadTrips(); } catch (e) { toast(errText(e)); }
+  setTimeout(prefetchOffline, 1500);
   const pending = session.get('st.pendingJoin');
   if (pending) { session.del('st.pendingJoin'); return go('join', { code: pending }); }
   // 從塗色頁回來：剛畫好的星星掉進瓶子；或是直接打開某趟航程
@@ -2503,6 +2661,9 @@ startSway();
 if (!tiltNeedsPermission) startTilt();
 else if (store.get('st.tilt')) document.addEventListener('click', () => enableTilt(), { once: true });
 
+// 離線快取（GitHub Pages 是 https，可以使用 Service Worker）
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(e => console.warn('sw', e));
+
 (async function boot() {
   const url = new URL(location.href);
   const j = url.searchParams.get('join');
@@ -2517,8 +2678,10 @@ else if (store.get('st.tilt')) document.addEventListener('click', () => enableTi
   go('loading');
   try {
     const { data } = await sb.auth.getSession();
-    if (!data.session) return go('start');
-    state.user = data.session.user;
+    // 沒網路、登入憑證又剛好過期時，先用上次的帳號離線瀏覽
+    if (!data.session && !navigator.onLine && snapLoad('user')) { state.user = snapLoad('user'); goneOffline(); }
+    else if (!data.session) return go('start');
+    else { state.user = data.session.user; snapSave('user', { id: state.user.id }); }
     await loadProfile();
     if (!state.profile) return go('setupName');
     afterLogin();
