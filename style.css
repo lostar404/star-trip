@@ -285,7 +285,7 @@ select.input{text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-r
 .share-link{font-size:12px;color:var(--sub2);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;word-break:break-all}
 /* 航程頁標題與成員列 */
 .trip-head{display:flex;align-items:center;gap:10px}
-.trip-title{flex:1;min-width:0;margin:0;font-size:22px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.trip-title{flex:1;min-width:0;margin:0;font-size:21px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .crew-row{display:flex;align-items:flex-start;gap:4px;width:100%;background:none;border:none;padding:2px 0;color:var(--text);cursor:pointer;font-family:inherit;text-align:center}
 .crew-chips{flex:1;min-width:0;display:flex;gap:10px;overflow:hidden}
 .crew-chip{display:flex;flex-direction:column;align-items:center;gap:4px;flex-shrink:0;width:52px;font-size:11px;color:var(--sub2)}
@@ -295,3 +295,65 @@ select.input{text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding-r
 .crew-more{width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.07);color:var(--sub2);font-weight:700;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:18px}
 .crew-more[hidden]{display:none}
 .crew-go{color:var(--sub);flex-shrink:0;align-self:center;margin-top:-14px}
+/* 紀錄分頁：依景點分組 */
+.st-head{display:flex;align-items:center;gap:10px;margin-top:6px;padding:6px 2px;border-radius:12px;scroll-margin-top:90px}
+.st-head.flash{animation:stFlash 1.6s ease-out}
+@keyframes stFlash{0%,30%{background:rgba(255,200,97,.22)}100%{background:transparent}}
+.st-time{font-family:'Space Grotesk',sans-serif;font-weight:700;color:var(--gold);width:48px;flex-shrink:0}
+.st-name{flex:1;min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-add{width:32px;height:32px;border-radius:50%;border:1px dashed var(--mint);background:transparent;color:var(--mint);font-size:17px;cursor:pointer;flex-shrink:0;padding:0}
+.st-logs{display:flex;flex-direction:column;gap:10px;margin-left:10px;padding-left:12px;border-left:2px solid var(--line)}
+.st-empty{margin:-2px 0 0 60px;font-size:12px;color:var(--sub)}
+button.mem-badge{border:1px solid rgba(127,224,196,.5);background:transparent;color:var(--mint);border-radius:10px;padding:2px 7px;cursor:pointer;font-family:inherit}
+/* 回憶錄 */
+.memo-card{display:flex;align-items:center;gap:12px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px;color:var(--text);cursor:pointer;font-family:inherit;text-align:left}
+.memo-card .grow{display:flex;flex-direction:column;gap:2px}
+.memo-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.memo-cover{width:64px;height:64px;border-radius:16px;flex-shrink:0;background:radial-gradient(circle at 30% 30%,var(--c),#1A2148 75%);display:flex;align-items:center;justify-content:center;font-family:'Space Grotesk',sans-serif;color:#141936}
+.memo-cover img{width:54px;height:54px}
+.mm-cover{border-radius:24px;padding:28px 22px;text-align:center;background:radial-gradient(circle at 50% 0%,color-mix(in srgb,var(--c) 45%,transparent),transparent 70%),var(--card);border:1px solid var(--line)}
+.mm-kicker{font-family:'Space Grotesk',sans-serif;letter-spacing:3px;font-size:11px;color:var(--gold);margin:0}
+.mm-cover h1{font-size:28px;margin:10px 0 6px;overflow-wrap:anywhere}
+.mm-route{font-family:'Space Grotesk',sans-serif;font-weight:700;letter-spacing:2px;margin:0}
+.mm-date{color:var(--sub);margin:2px 0 14px;font-size:13px}
+.mm-crew{display:flex;flex-wrap:wrap;justify-content:center;gap:12px}
+.mm-crew span{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--sub2)}
+.mm-stats{display:flex;justify-content:center;gap:16px;margin-top:16px;font-size:12px;color:var(--sub)}
+.mm-stats b{display:block;font-size:20px;color:var(--text);font-family:'Space Grotesk',sans-serif}
+.mm-day h2{display:flex;align-items:baseline;gap:10px;font-family:'Space Grotesk',sans-serif;color:var(--gold);letter-spacing:2px;font-size:20px;margin:18px 0 6px}
+.mm-day h2 small{color:var(--sub);font-size:13px;letter-spacing:0}
+.mm-stop{padding:10px 0 4px 14px;border-left:2px solid var(--line);margin-left:6px}
+.mm-stop-h{display:flex;gap:10px;align-items:baseline;margin-left:-22px}
+.mm-stop-h span{width:14px;height:14px;border-radius:50%;background:var(--gold);flex-shrink:0;font-size:0;align-self:center}
+.mm-stop-h b{font-size:16px}
+.mm-note{margin:4px 0 0;font-size:13px;color:var(--sub);white-space:pre-line}
+.mm-log{margin:10px 0 6px}
+.mm-photos{display:grid;gap:4px;border-radius:14px;overflow:hidden}
+.mm-photos img{width:100%;display:block;object-fit:cover;aspect-ratio:1;background:#1A2148}
+.mm-photos.n1{grid-template-columns:1fr}.mm-photos.n1 img{aspect-ratio:auto;max-height:70vh}
+.mm-photos.n2{grid-template-columns:1fr 1fr}.mm-photos.n3{grid-template-columns:repeat(3,1fr)}
+.mm-body{margin:8px 0 2px;font-size:15px;line-height:1.75;white-space:pre-line;font-family:'Noto Serif TC','Noto Sans TC',serif}
+.mm-by{margin:0;font-size:12px;color:var(--sub);text-align:right}
+.mm-end{text-align:center;padding:24px 0 8px;color:var(--sub)}
+.mm-end img{display:block;margin:0 auto 8px}
+.mm-star{font-size:56px;color:var(--gold);display:block}
+@media print{
+  @page{margin:14mm}
+  html,body{height:auto !important;overflow:visible !important;background:#fff !important}
+  body *{color:#1b1b28 !important}
+  .nav,.no-print,.toast,.planet,.stars,.fly-rocket,.slice{display:none !important}
+  #app{max-width:none;padding:0 !important;min-height:0}
+  .screen{min-height:0}
+  .mm-cover{background:#fff !important;border:1px solid #ccc}
+  .mm-kicker,.mm-day h2{color:#b07a10 !important}
+  .mm-day{break-before:page}
+  .mm-log,.mm-photos img{break-inside:avoid}
+  .mm-stop{border-left-color:#ddd}
+  .mm-stop-h span{background:#e0a838}
+}
+.link-danger{border:none;background:none;color:var(--coral);font-size:13px;cursor:pointer;padding:8px 0;font-family:inherit}
+.btn.danger-solid{background:var(--coral);color:#fff}
+.btn.danger-solid:disabled{opacity:.4}
+.privacy h2{font-size:17px;margin:14px 0 0;color:var(--gold)}
+.privacy ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;color:var(--sub2);font-size:14px;line-height:1.7}
+.privacy p{margin:0;color:var(--sub2);font-size:14px;line-height:1.7}

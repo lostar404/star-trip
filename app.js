@@ -8,7 +8,7 @@ const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const DOMAINS = ['star-trip.invalid', 'star-trip.example.com'];
 const TRIP_COLORS = ['#FFC861', '#7FE0C4', '#FF9E7A', '#B9AEFF', '#8EC5FF'];
 const AVATAR_COLORS = ['#FF9E7A', '#7FE0C4', '#B9AEFF', '#8EC5FF', '#FFC861', '#F5A3C7'];
-const NO_NAV = new Set(['guest', 'start', 'issued', 'recover', 'setupName', 'loading', 'profile', 'notices', 'scan']);
+const NO_NAV = new Set(['privacy', 'guest', 'start', 'issued', 'recover', 'setupName', 'loading', 'profile', 'notices', 'scan']);
 
 const $app = document.getElementById('app');
 const $nav = document.getElementById('nav');
@@ -228,6 +228,7 @@ screens.start = () => `
   <p class="err"></p>
   <button class="btn" id="goBtn">開始旅程</button>
   <button class="btn sec" id="recBtn">我有星際編號，找回帳號</button>
+  <p class="sub" style="text-align:center;font-size:12px;margin:0">開始使用即表示你同意<a href="#" data-privacy style="color:var(--gold)">隱私權政策</a></p>
 </section>`;
 screens.start.mount = () => {
   $('#recBtn').onclick = () => go('recover');
@@ -421,13 +422,6 @@ screens.home.mount = () => {
 };
 
 // 回憶錄、美食輪盤：選單先放上，功能之後做
-const soonScreen = (eyebrow, title, lines) => `
-<section class="screen">
-  <p class="eyebrow">${eyebrow}</p>
-  <h1>${title}</h1>
-  <div class="empty">${lines}<br><br><span class="chip" style="color:var(--gold);border-color:var(--gold)">即將推出</span></div>
-</section>`;
-screens.memoir = () => soonScreen('MEMOIR', '旅行回憶錄', '把每趟旅程的照片和心得<br>整理成可以分享的回憶錄和影片');
 
 // ===== 美食輪盤 =====
 // 內建清單：[名稱, 圖示]；使用者可以關掉不想要的、加入自己的（存在這台手機上）
@@ -607,6 +601,74 @@ function foodEditSheet(cat) {
   });
 }
 
+
+// ===== 回憶錄：挑一趟旅程 → 排成一本可以往下滑、也能列印成 PDF 的回憶錄 =====
+screens.memoir = () => {
+  const list = [...state.trips].sort((a, b) => (b.star ? 1 : 0) - (a.star ? 1 : 0) || String(b.start_date || b.created_at).localeCompare(String(a.start_date || a.created_at)));
+  return `
+<section class="screen">
+  <p class="eyebrow">MEMOIR</p>
+  <h1>旅行回憶錄</h1>
+  <p class="sub" style="margin:-6px 0 0">每趟旅程的行程、照片和心得，自動排成一本回憶錄</p>
+  ${list.length ? list.map(t => `<button class="memo-card" data-memoir="${t.id}">
+      <span class="memo-cover" style="--c:${esc(t.color)}">${t.star ? `<img src="${esc(t.star.thumb)}" alt="">` : `<b>${esc(t.to_code)}</b>`}</span>
+      <span class="grow" style="min-width:0"><b class="memo-name">${esc(t.name)}</b><span class="sub" style="font-size:12px">${esc(t.from_code)} → ${esc(t.to_code)}・${fmtRange(t.start_date, t.end_date)}</span>
+        <span class="chip" style="margin-top:4px;align-self:flex-start;${t.star ? 'color:var(--gold);border-color:var(--gold)' : ''}">${t.star ? '已完成' : tripStatus(t).text}</span></span>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>`).join('') : '<div class="empty">還沒有任何旅程<br>建立航程、寫下紀錄，回憶錄就會長出來</div>'}
+</section>`;
+};
+screens.memoir.mount = () => $app.querySelectorAll('[data-memoir]').forEach(b => b.onclick = () => go('memoirView', { id: b.dataset.memoir }));
+
+screens.memoirView = ({ id }) => {
+  const t = tripById(id);
+  if (!t) return `<section class="screen">${backBtn('memoir')}<div class="empty">找不到這趟航程</div></section>`;
+  const M = state.mem[id], items = state.items[id] || [], logs = M?.list || [];
+  const days = tripDays(t), photos = logs.reduce((a, m) => a + (m.photos || []).length, 0);
+  const ids = new Set(items.map(i => i.id));
+  const logHtml = m => `<div class="mm-log">
+      ${(m.photos || []).length ? `<div class="mm-photos n${Math.min(m.photos.length, 3)}">${m.photos.map(p => photoImg(p, '', '旅行照片')).join('')}</div>` : ''}
+      ${m.body ? `<p class="mm-body">${esc(m.body)}</p>` : ''}
+      <p class="mm-by">— ${esc(m.profiles?.nickname || '')}</p></div>`;
+  const dayHtml = d => {
+    const stops = dayItems(id, d), other = logs.filter(m => m.day === d && !(m.item_id && ids.has(m.item_id)));
+    if (!stops.length && !other.length) return '';
+    return `<section class="mm-day"><h2><span>DAY ${d}</span>${dayLabel(t, d) ? `<small>${dayLabel(t, d)}</small>` : ''}</h2>
+      ${stops.map(i => { const L = logs.filter(m => m.item_id === i.id); return `<div class="mm-stop"><div class="mm-stop-h"><span>${esc(i.time || '')}</span><b>${esc(i.title)}</b></div>${i.note ? `<p class="mm-note">${esc(i.note)}</p>` : ''}${L.map(logHtml).join('')}</div>`; }).join('')}
+      ${other.length ? `<div class="mm-stop"><div class="mm-stop-h"><span></span><b>旅途片段</b></div>${other.map(logHtml).join('')}</div>` : ''}</section>`;
+  };
+  const body = Array.from({ length: days }, (_, k) => dayHtml(k + 1)).join('');
+  return `
+<section class="screen memoir-view">
+  <div class="row no-print" style="justify-content:space-between">${backBtn('memoir')}<button class="btn sec" id="mmPrint" style="width:auto;padding:0 16px;height:40px">列印／存成 PDF</button></div>
+  ${M === null ? '<div class="empty no-print">旅行紀錄還沒啟用，回憶錄只會顯示行程<br>請先在 Supabase 執行 004_memories.sql</div>' : ''}
+  <div class="mm-cover" style="--c:${esc(t.color)}">
+    <p class="mm-kicker">STAR TRIP MEMOIR</p>
+    <h1>${esc(t.name)}</h1>
+    <p class="mm-route">${esc(t.from_code)} → ${esc(t.to_code)}</p>
+    <p class="mm-date">${fmtRange(t.start_date, t.end_date)}</p>
+    <div class="mm-crew">${t.trip_members.map(m => `<span>${avatarHtml(m.profiles)}<small>${esc(m.profiles?.nickname)}</small></span>`).join('')}</div>
+    <div class="mm-stats"><span><b>${days}</b>天</span><span><b>${items.length}</b>個景點</span><span><b>${logs.length}</b>則紀錄</span><span><b>${photos}</b>張照片</span></div>
+  </div>
+  ${body || '<div class="empty">這趟旅程還沒有行程和紀錄</div>'}
+  <div class="mm-end">${t.star ? `<img src="${esc(t.star.thumb)}" alt="你為這趟旅程畫的星星" width="96" height="96">` : '<span class="mm-star">★</span>'}
+    <p>${t.star ? '這顆星星已經收進許願小瓶' : '旅程結束後，畫一顆星星收進許願小瓶'}</p></div>
+</section>`;
+};
+screens.memoirView.load = async ({ id }) => {
+  if (!tripById(id)) await loadTrips();
+  if (!tripById(id)) return;
+  await Promise.all([state.items[id] ? null : loadItems(id), state.mem[id] !== undefined ? null : loadMemories(id)]);
+};
+screens.memoirView.mount = () => {
+  hydratePhotos($app);
+  $('#mmPrint') && ($('#mmPrint').onclick = async () => {
+    // 先等所有照片載入，列印才不會缺圖
+    await hydratePhotos($app);
+    await Promise.all([...$app.querySelectorAll('.mm-photos img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+    window.print();
+  });
+};
 // 通知：別人加入了我參加的航程（依加入時間判斷是否未讀）
 function notices() {
   if (!state.user) return [];
@@ -1056,10 +1118,10 @@ function memActions(t, m) {
   return `<div class="mem-act"><button class="mem-like" data-like="${m.id}" aria-pressed="${mine}" aria-label="${mine ? '收回愛心' : '按愛心'}，目前 ${likes.length} 個">${heart(mine)}<span>${likes.length || ''}</span></button>
     <span class="mem-cmt">${bubble}<span>${nc || ''}</span></span></div>`;
 }
-function memCardHtml(t, m) {
+function memCardHtml(t, m, compact = false) {
   const ph = m.photos || [];
   return `<article class="mem" data-mem="${m.id}" role="button" tabindex="0">
-    <div class="row" style="gap:10px">${avatarHtml(m.profiles)}<div class="grow"><b>${esc(m.profiles?.nickname)}</b><div class="sub" style="font-size:12px">${memMeta(t, m)}</div></div></div>
+    <div class="row" style="gap:10px">${avatarHtml(m.profiles)}<div class="grow"><b>${esc(m.profiles?.nickname)}</b><div class="sub" style="font-size:12px">${compact ? timeAgo(m.created_at) : memMeta(t, m)}</div></div></div>
     ${m.body ? `<p class="mem-body">${esc(m.body)}</p>` : ''}
     ${ph.length ? `<div class="mem-grid n${Math.min(ph.length, 3)}">${ph.map(p => photoImg(thumbPath(p))).join('')}</div>` : ''}
     ${memActions(t, m)}
@@ -1080,32 +1142,39 @@ function bindLikes(t, root) {
 }
 const rerenderTrip = () => { const v = state.tripView; if (state.screen === 'trip' && v) go('trip', v, { quiet: true }); };
 
-// 紀錄分頁：依天數排成時間軸；focus = 只看某個景點的紀錄
-function memoTabHtml(t, focus) {
+// 紀錄分頁：跟行程一樣依天數切換；每天用行程的景點當小標題，下面放這個景點的紀錄，沒掛景點的放在「其他」
+// focus：從行程卡片的 📷 跳過來時，要捲到的景點
+function memoTabHtml(t, focus, day) {
   const M = state.mem[t.id];
   if (M === null) return '<div class="empty">旅行紀錄還沒啟用<br>請先在 Supabase 執行 004_memories.sql</div>';
   if (!M) return '<div class="empty">載入中…</div>';
-  const fIt = focus && (state.items[t.id] || []).find(x => x.id === focus);
-  const list = M.list.filter(m => !focus || m.item_id === focus);
-  const byDay = {};
-  list.forEach(m => (byDay[m.day] ||= []).push(m));
+  const days = tripDays(t), stops = dayItems(t.id, day), edit = canEdit(t);
+  const allIds = new Set((state.items[t.id] || []).map(i => i.id));
+  const under = id => M.list.filter(m => m.item_id === id);
+  const others = M.list.filter(m => m.day === day && !(m.item_id && allIds.has(m.item_id)));
+  const add = id => edit ? `<button class="st-add" data-memadd="${id}" aria-label="新增紀錄">＋</button>` : '';
+  const group = (id, time, title, list, empty) => `
+    <div class="st-head" id="st-${id || 'other'}"><span class="st-time">${time}</span><span class="st-name">${title}</span>${add(id)}</div>
+    ${list.length ? `<div class="st-logs">${list.map(m => memCardHtml(t, m, true)).join('')}</div>` : empty ? `<p class="st-empty">${empty}</p>` : ''}`;
+  const n = stops.reduce((a, i) => a + under(i.id).length, 0) + others.length;
   return `
-  ${canEdit(t) ? '<button class="btn" id="addMem">＋ 新增紀錄</button>' : ''}
-  ${fIt ? `<button class="chip" id="clearFocus" style="align-self:flex-start;cursor:pointer;background:transparent;color:var(--gold);border-color:var(--gold);min-height:32px">只看：📍${esc(fIt.title)}　✕</button>` : ''}
-  ${list.length ? Object.keys(byDay).sort((a, b) => a - b).map(d => `
-    <div class="mem-day"><b>DAY ${d}</b>${dayLabel(t, +d) ? `<span>${dayLabel(t, +d)}</span>` : ''}</div>
-    ${byDay[d].map(m => memCardHtml(t, m)).join('')}`).join('')
-    : `<div class="empty">${fIt ? '這個景點還沒有紀錄' : '還沒有任何紀錄'}${canEdit(t) ? '<br>拍下的照片、當下的心情，都可以記在這裡' : ''}</div>`}`;
+  <div class="days" role="tablist" aria-label="天數">${Array.from({ length: days }, (_, k) => `<button class="day" data-day="${k + 1}" aria-pressed="${k + 1 === day}"><b>D${k + 1}</b>${dayLabel(t, k + 1) ? `<small>${dayLabel(t, k + 1)}</small>` : ''}</button>`).join('')}</div>
+  <p class="sub" style="font-size:12px;margin:-4px 0 0">Day ${day} 共 ${n} 則紀錄${edit ? '・按景點旁的＋直接記在那裡' : ''}</p>
+  ${stops.map(i => group(i.id, esc(i.time || '--:--'), esc(i.title), under(i.id), '還沒有紀錄')).join('')}
+  ${group('', '其他', stops.length ? '沒掛在景點上' : '這天的紀錄', others, stops.length ? '' : '還沒有紀錄')}`;
 }
-function mountMemoTab(t, focus) {
-  $('#addMem') && ($('#addMem').onclick = () => memEditSheet(t, null, { day: state.tripView.day, item: focus || null }));
-  $('#clearFocus') && ($('#clearFocus').onclick = () => go('trip', { id: t.id, tab: 'memo' }, { quiet: true }));
+function mountMemoTab(t, focus, day) {
+  $app.querySelectorAll('[data-day]').forEach(b => b.onclick = () => go('trip', { id: t.id, tab: 'memo', day: +b.dataset.day }, { quiet: true }));
+  $app.querySelectorAll('[data-memadd]').forEach(b => b.onclick = () => memEditSheet(t, null, { day, item: b.dataset.memadd || null }));
   $app.querySelectorAll('.mem').forEach(el => {
     const open = () => memDetailSheet(t, el.dataset.mem);
     el.onclick = open; el.onkeydown = e => { if (e.key === 'Enter') open(); };
   });
   bindLikes(t, $app);
   hydratePhotos($app);
+  $app.querySelector('.day[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  const f = focus && document.getElementById('st-' + focus);
+  if (f) { f.scrollIntoView({ block: 'start' }); $scroll.scrollTop -= 80; f.classList.add('flash'); }
 }
 
 // 新增／編輯紀錄
@@ -1160,7 +1229,8 @@ function memEditSheet(t, m, { day = 1, item = null } = {}) {
         if (error) throw error;
         if (m) { const gone = m.photos.filter(p => !keep.includes(p)); if (gone.length) removePhotos(gone); }
         await loadMemories(t.id); cleanup(); close();
-        go('trip', { id: t.id, tab: 'memo', focus: state.tripView?.focus }, { quiet: true });
+        const it = row.item_id && (state.items[t.id] || []).find(x => x.id === row.item_id);
+        go('trip', { id: t.id, tab: 'memo', day: it ? it.day : row.day, focus: row.item_id || 'other' }, { quiet: true });
       } catch (e) {
         if (added.length) removePhotos(added);
         btn.disabled = false; btn.textContent = m ? '儲存' : '發布紀錄'; err.textContent = errText(e);
@@ -1227,7 +1297,7 @@ function memLinks(t, it) {
 }
 function bindMemLinks(t, it, el, close) {
   const look = el.querySelector('[data-mlook]'), add = el.querySelector('[data-mnew]');
-  look && (look.onclick = () => { close(); go('trip', { id: t.id, tab: 'memo', focus: it.id }, { quiet: true }); });
+  look && (look.onclick = () => { close(); go('trip', { id: t.id, tab: 'memo', day: it.day, focus: it.id }, { quiet: true }); });
   add && (add.onclick = () => { close(); memEditSheet(t, null, { day: it.day, item: it.id }); });
 }
 
@@ -1619,6 +1689,158 @@ function fitCrewRow() {
   more.hidden = false;
   for (let k = chips.length - 1; k > 0 && box.scrollWidth > box.clientWidth + 1; k--) chips[k].hidden = true;
 }
+// ===== 即拍：選照片 → 依拍攝時間自動判斷航程、第幾天、景點 → 一鍵發布 =====
+// 讀 JPEG 的拍攝時間（EXIF DateTimeOriginal）；讀不到就用檔案時間
+async function photoTime(file) {
+  try {
+    const buf = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+    if (buf.getUint16(0) !== 0xFFD8) throw 0;
+    let o = 2;
+    while (o + 4 < buf.byteLength) {
+      const mk = buf.getUint16(o), len = buf.getUint16(o + 2);
+      if (mk === 0xFFE1 && buf.getUint32(o + 4) === 0x45786966) {   // "Exif"
+        const T = o + 10, le = buf.getUint16(T) === 0x4949;
+        const u16 = x => buf.getUint16(x, le), u32 = x => buf.getUint32(x, le);
+        const findTag = (ifd, tag) => { const n = u16(T + ifd); for (let k = 0; k < n; k++) { const e = T + ifd + 2 + k * 12; if (u16(e) === tag) return e; } return null; };
+        const sub = findTag(u32(T + 4), 0x8769);
+        const e = sub && findTag(u32(sub + 8), 0x9003);
+        if (e) {
+          const at = T + u32(e + 8); let str = '';
+          for (let k = 0; k < 19; k++) str += String.fromCharCode(buf.getUint8(at + k));
+          const m = str.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2})/);
+          if (m) return { date: `${m[1]}-${m[2]}-${m[3]}`, time: `${m[4]}:${m[5]}`, exif: true };
+        }
+        break;
+      }
+      if ((mk & 0xFF00) !== 0xFF00) break;
+      o += 2 + len;
+    }
+  } catch { }
+  const d = new Date(file.lastModified || Date.now());
+  return { date: ymd(d), time: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, exif: false };
+}
+// 可以即拍的航程：自己是團主或船員，還沒畫星星；排序：航行中 → 即將出發（越近越前）→ 沒填日期
+function snapTrips() {
+  const today = todayStr();
+  const rank = t => !t.start_date ? 2 : today >= t.start_date && (!t.end_date || today <= t.end_date) ? 0 : today < t.start_date ? 1 : 3;
+  return state.trips.filter(t => canEdit(t) && !t.star && rank(t) < 3)
+    .sort((a, b) => rank(a) - rank(b) || String(a.start_date).localeCompare(String(b.start_date)));
+}
+// 依照片日期挑最適合的航程
+function guessTrip(trips, dates) {
+  return trips.find(t => t.start_date && t.end_date && dates.some(d => d >= t.start_date && d <= t.end_date)) || trips[0];
+}
+function guessDay(t, date) {
+  if (t.start_date) { const d = daysBetween(t.start_date, date); if (d >= 1 && d <= tripDays(t)) return d; }
+  return 1;
+}
+// 這個時間在那一天的哪個景點：時間不晚於照片的最後一個景點；比第一個景點還早一小時以內也算第一個
+function guessStop(t, day, time) {
+  const timed = dayItems(t.id, day).filter(i => i.time).sort((a, b) => a.time.localeCompare(b.time));
+  if (!timed.length) return null;
+  let hit = null;
+  for (const i of timed) if (i.time <= time) hit = i;
+  if (!hit) { const [h, m] = timed[0].time.split(':').map(Number), [h2, m2] = time.split(':').map(Number); if ((h * 60 + m) - (h2 * 60 + m2) <= 60) hit = timed[0]; }
+  return hit?.id || null;
+}
+
+function quickSnap() {
+  const trips = snapTrips();
+  if (!trips.length) {
+    openSheet(`<p class="eyebrow">即拍</p><h1 style="font-size:24px">還沒有可以記錄的航程</h1>
+      <p class="sub" style="margin:0">即拍會把照片記到進行中或即將出發的航程。你需要是那趟航程的團主或船員。</p>
+      <button class="btn" id="snapNew">＋ 建立新航程</button><button class="btn sec" data-close>關閉</button>`, (el, close) => {
+      el.querySelector('[data-close]').onclick = close;
+      el.querySelector('#snapNew').onclick = () => { close(); go('newTrip'); };
+    });
+    return;
+  }
+  // 要在按鈕的點擊當下打開相簿，iPhone 才允許
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = 'image/*'; input.multiple = true;
+  input.onchange = () => { const files = [...input.files].slice(0, MEM_MAX_PHOTOS * 3); if (files.length) snapSheet(trips, files); };
+  input.click();
+}
+async function snapSheet(trips, files) {
+  const metas = await Promise.all(files.map(photoTime));
+  let trip = guessTrip(trips, metas.map(m => m.date));
+  await Promise.all([state.items[trip.id] ? null : loadItems(trip.id), state.mem[trip.id] !== undefined ? null : loadMemories(trip.id)]);
+  // 依「第幾天＋景點」分組，每組發成一則紀錄
+  let groups = [];
+  const regroup = () => {
+    const map = new Map();
+    files.forEach((f, k) => {
+      const day = guessDay(trip, metas[k].date), item = guessStop(trip, day, metas[k].time), key = day + '|' + (item || '');
+      if (!map.has(key)) map.set(key, { day, item, files: [], times: [], body: '' });
+      const g = map.get(key); g.files.push(f); g.times.push(metas[k].time);
+    });
+    groups = [...map.values()].sort((a, b) => a.day - b.day || a.times[0].localeCompare(b.times[0]));
+    // 一則最多 9 張，超過就拆開
+    groups = groups.flatMap(g => { const out = []; for (let k = 0; k < g.files.length; k += MEM_MAX_PHOTOS) out.push({ ...g, files: g.files.slice(k, k + MEM_MAX_PHOTOS), times: g.times.slice(k, k + MEM_MAX_PHOTOS) }); return out; });
+  };
+  regroup();
+  const urls = new Map(files.map(f => [f, URL.createObjectURL(f)]));
+  const anyExif = metas.some(m => m.exif);
+  openSheet(`<p class="eyebrow">即拍</p><h1 style="font-size:24px">${files.length} 張照片</h1>
+    <div><label for="snTrip">記到哪趟航程</label><select id="snTrip" class="input">${trips.map(t => `<option value="${t.id}" ${t.id === trip.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>
+    <p class="sub" style="margin:0;font-size:12px">${anyExif ? '已依照片的拍攝時間，自動分到對應的天數和景點，可以再調整' : '讀不到照片的拍攝時間，先依照片的檔案時間判斷，請確認天數和景點'}</p>
+    <div id="snGroups"></div>
+    <p class="err" id="snErr"></p>
+    <button class="btn" id="snGo">發布</button>
+    <button class="btn sec" data-close>取消</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    const cleanup = () => urls.forEach(u => URL.revokeObjectURL(u));
+    const draw = () => {
+      const days = tripDays(trip);
+      const stopOpts = (d, cur) => `<option value="">不掛在景點上</option>` + dayItems(trip.id, d).map(i => `<option value="${i.id}" ${i.id === cur ? 'selected' : ''}>${esc((i.time ? i.time + ' ' : '') + i.title)}</option>`).join('');
+      q('#snGroups').innerHTML = groups.map((g, k) => `<div class="card snap-group">
+        <div class="mem-picks">${g.files.map(f => `<span class="mem-pick"><img src="${urls.get(f)}" alt="選取的照片"></span>`).join('')}</div>
+        <div class="sub" style="font-size:12px">拍攝時間 ${g.times[0]}${g.times.length > 1 && g.times.at(-1) !== g.times[0] ? '～' + g.times.at(-1) : ''}</div>
+        <div class="row">
+          <div class="grow"><label for="snD${k}">第幾天</label><select id="snD${k}" class="input" data-gd="${k}">${Array.from({ length: days }, (_, i) => `<option value="${i + 1}" ${i + 1 === g.day ? 'selected' : ''}>Day ${i + 1}${dayLabel(trip, i + 1) ? '（' + dayLabel(trip, i + 1) + '）' : ''}</option>`).join('')}</select></div>
+          <div class="grow"><label for="snI${k}">景點</label><select id="snI${k}" class="input" data-gi="${k}">${stopOpts(g.day, g.item)}</select></div>
+        </div>
+        <input class="input" data-gb="${k}" maxlength="1000" placeholder="想說點什麼（可以之後再補）" value="${esc(g.body)}">
+      </div>`).join('');
+      q('#snGroups').querySelectorAll('[data-gd]').forEach(s => s.onchange = () => { const g = groups[+s.dataset.gd]; g.day = +s.value; g.item = null; draw(); });
+      q('#snGroups').querySelectorAll('[data-gi]').forEach(s => s.onchange = () => { groups[+s.dataset.gi].item = s.value || null; });
+      q('#snGroups').querySelectorAll('[data-gb]').forEach(i => i.oninput = () => { groups[+i.dataset.gb].body = i.value; });
+      q('#snGo').textContent = groups.length > 1 ? `發布 ${groups.length} 則紀錄` : '發布';
+    };
+    draw();
+    q('#snTrip').onchange = async () => {
+      trip = trips.find(t => t.id === q('#snTrip').value);
+      await Promise.all([state.items[trip.id] ? null : loadItems(trip.id), state.mem[trip.id] !== undefined ? null : loadMemories(trip.id)]);
+      regroup(); draw();
+    };
+    q('[data-close]').onclick = () => { cleanup(); close(); };
+    q('#snGo').onclick = async () => {
+      const btn = q('#snGo'), err = q('#snErr'); err.textContent = '';
+      if (state.mem[trip.id] === null) { err.textContent = '旅行紀錄還沒啟用：請先在 Supabase 執行 004_memories.sql'; return; }
+      btn.disabled = true;
+      let done = 0;
+      try {
+        for (const g of groups) {
+          const id = crypto.randomUUID();
+          const photos = await uploadPhotos(trip, id, g.files, (k, n) => { btn.textContent = `上傳第 ${done + 1}/${groups.length} 則的照片 ${k}/${n}…`; });
+          const { error } = await sb.from('memories').insert({ id, trip_id: trip.id, day: g.day, item_id: g.item, body: g.body.trim() || null, photos });
+          if (error) { removePhotos(photos); throw error; }
+          done++;
+        }
+        await loadMemories(trip.id); cleanup(); close();
+        toast(`已發布 ${done} 則紀錄`);
+        const g0 = groups[0];
+        go('trip', { id: trip.id, tab: 'memo', day: g0.day, focus: g0.item || 'other' });
+      } catch (e) {
+        btn.disabled = false; btn.textContent = '重試發布剩下的';
+        groups = groups.slice(done);   // 已發布的不重複發
+        if (done) { await loadMemories(trip.id); draw(); }
+        err.textContent = (done ? `已發布 ${done} 則，其餘失敗：` : '') + errText(e);
+      }
+    };
+  });
+}
+
 const ROLE = { owner: '團主', crew: '船員', passenger: '乘客' };
 screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
   if (!['plan', 'memo', 'money'].includes(tab)) tab = 'plan';
@@ -1636,7 +1858,7 @@ screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
     ${items.length ? items.map(it => `<div class="item" data-item="${it.id}" role="button" tabindex="0">
       <span class="time${bad.has(it.id) ? ' t-bad' : ''}">${esc(it.time || '--:--')}${bad.has(it.id) ? '<i class="warn-dot" aria-label="時間比前面的景點早">!</i>' : ''}</span>
       <span class="grow"><span class="ttl">${esc(it.title)}</span>${it.note ? `<span class="nt">${esc(it.note)}</span>` : ''}</span>
-      ${memCount(t.id, it.id) ? `<span class="mem-badge" aria-label="${memCount(t.id, it.id)} 則紀錄">📷${memCount(t.id, it.id)}</span>` : ''}
+      ${memCount(t.id, it.id) ? `<button class="mem-badge" data-golog="${it.id}" aria-label="看這裡的 ${memCount(t.id, it.id)} 則紀錄">📷 ${memCount(t.id, it.id)}</button>` : ''}
       <a class="maplink" href="${mapsUrl(it)}" target="_blank" rel="noopener" aria-label="在 Google Maps 開啟 ${esc(it.title)}">${pin}</a>
       ${edit ? grip : ''}
     </div>`).join('') : `<div class="empty" style="padding:24px 10px">Day ${day} 還沒有安排${edit ? '<br>按下面的「＋ 新增景點」開始規劃' : ''}</div>`}
@@ -1653,7 +1875,7 @@ screens.trip = ({ id, tab = 'plan', day = 1, focus = null }) => {
     <svg class="crew-go" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
   </button>
   <div class="tabs" role="tablist">${tabBtn('plan', '行程')}${tabBtn('memo', `紀錄${memList(id).length ? '・' + memList(id).length : ''}`)}${tabBtn('money', '帳本')}</div>
-  ${tab === 'memo' ? memoTabHtml(t, focus) : tab === 'money' ? moneyTabHtml(t) : plan}
+  ${tab === 'memo' ? memoTabHtml(t, focus, day) : tab === 'money' ? moneyTabHtml(t) : plan}
 </section>`;
 };
 screens.trip.load = async ({ id }) => {
@@ -1677,14 +1899,14 @@ screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
     $('#addItem') && ($('#addItem').onclick = () => itemSheet(t, null, day));
     $app.querySelectorAll('.item').forEach(el => {
       const it = (state.items[id] || []).find(x => x.id === el.dataset.item);
-      el.addEventListener('click', e => { if (e.target.closest('.maplink') || drag.justDropped) return; itemSheet(t, it, day); });
+      el.addEventListener('click', e => { if (e.target.closest('.maplink') || drag.justDropped) return; if (e.target.closest('[data-golog]')) { go('trip', { id, tab: 'memo', day, focus: it.id }, { quiet: true }); return; } itemSheet(t, it, day); });
       el.addEventListener('keydown', e => { if (e.key === 'Enter') itemSheet(t, it, day); });
       if (canEdit(t)) el.addEventListener('pointerdown', e => dragStart(e, el, t, day));
     });
     $app.querySelector('.day[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
     return;
   }
-  if (tab === 'memo') { mountMemoTab(t, focus); return; }
+  if (tab === 'memo') { mountMemoTab(t, focus, day); return; }
   if (tab === 'money') { mountMoneyTab(t); return; }
 };
 
@@ -1692,7 +1914,7 @@ screens.trip.mount = ({ id, tab = 'plan', day = 1, focus = null }) => {
 const drag = { active: false, justDropped: false };
 document.addEventListener('touchmove', e => { if (drag.active) e.preventDefault(); }, { passive: false });
 function dragStart(e, el, t, day) {
-  if (e.target.closest('.maplink') || drag.active) return;
+  if (e.target.closest('.maplink,.mem-badge') || drag.active) return;
   const x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
   let timer = setTimeout(begin, 300);
   const cancelEarly = ev => { if (ev.pointerId === pid && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) stopWait(); };
@@ -2005,6 +2227,10 @@ screens.profile = () => {
   <div class="spacer"></div>
   <div class="warn">登出後要用星際編號才能再登入，${code ? '請先確認編號已經存好。' : '這台裝置沒有保存編號，請確認你手上有編號再登出。'}</div>
   <button class="btn sec danger" id="logout">登出</button>
+  <div class="row" style="justify-content:space-between;margin-top:4px">
+    <a href="#" data-privacy class="sub" style="font-size:13px">隱私權政策</a>
+    <button class="link-danger" id="delAcct">刪除帳號</button>
+  </div>
 </section>`;
 };
 screens.profile.mount = () => {
@@ -2022,6 +2248,7 @@ screens.profile.mount = () => {
     if (error) throw error;
     state.profile = data; await loadTrips(); toast('暱稱已更新'); go('profile');
   });
+  $('#delAcct').onclick = () => deleteAccountSheet();
   twoStep($('#logout'), '再按一次確認登出', async () => {
     await sb.auth.signOut();
     store.del('st.starId');
@@ -2029,6 +2256,80 @@ screens.profile.mount = () => {
     go('start');
   });
 };
+
+// 刪除帳號：先刪自己上傳的檔案（星星、紀錄照片），再請資料庫刪掉帳號與資料
+function deleteAccountSheet() {
+  const owned = state.trips.filter(t => t.owner_id === state.user.id);
+  openSheet(`<p class="eyebrow" style="color:var(--coral)">DELETE ACCOUNT</p><h1 style="font-size:24px">刪除帳號</h1>
+    <div class="sub" style="margin:0;font-size:14px;line-height:1.7">刪除後<b>無法復原</b>，星際編號也會失效：<br>
+      ・你的暱稱、頭像、星星、紀錄和照片、留言、愛心、你付款的帳都會刪除<br>
+      ・你是團主的航程${owned.length ? `（${owned.length} 趟）` : ''}：還有其他成員的，團主會交給下一位成員；只有你一個人的，整趟刪除<br>
+      ・你參加的其他航程會把你移出</div>
+    <div><label for="delTxt">請輸入「刪除」確認</label><input id="delTxt" class="input" autocomplete="off"></div>
+    <p class="err" id="delErr"></p>
+    <button class="btn danger-solid" id="delGo" disabled>永久刪除我的帳號</button>
+    <button class="btn sec" data-close>取消</button>`, (el, close) => {
+    const q = s => el.querySelector(s);
+    q('[data-close]').onclick = close;
+    q('#delTxt').oninput = () => { q('#delGo').disabled = q('#delTxt').value.trim() !== '刪除'; };
+    q('#delGo').onclick = async () => {
+      const btn = q('#delGo'), uid = state.user.id; btn.disabled = true; btn.textContent = '刪除中…'; q('#delErr').textContent = '';
+      try {
+        // 1. 紀錄照片
+        const { data: mine, error: e1 } = await sb.from('memories').select('photos').eq('created_by', uid);
+        if (!e1 && mine?.length) await removePhotos(mine.flatMap(m => m.photos || []));
+        // 2. 星星圖檔：stars/<我的 id>/<航程 id>/front.png、back.png
+        const bucket = sb.storage.from('stars');
+        const { data: dirs } = await bucket.list(uid, { limit: 1000 });
+        const paths = [];
+        for (const d of dirs || []) { const { data: fs } = await bucket.list(`${uid}/${d.name}`, { limit: 100 }); (fs || []).forEach(f => paths.push(`${uid}/${d.name}/${f.name}`)); }
+        for (let k = 0; k < paths.length; k += 100) await bucket.remove(paths.slice(k, k + 100));
+        // 3. 資料庫
+        const { error } = await sb.rpc('delete_my_account');
+        if (error) throw error;
+        await sb.auth.signOut();
+        ['st.starId', 'st.food', 'st.foodCat', 'st.tilt'].forEach(k => store.del(k));
+        Object.assign(state, { user: null, profile: null, trips: [] });
+        close(); toast('帳號已刪除'); go('start');
+      } catch (e) {
+        btn.disabled = false; btn.textContent = '永久刪除我的帳號';
+        q('#delErr').textContent = /delete_my_account|schema cache|function/i.test(e.message || '') ? '刪除帳號功能還沒啟用：請先在 Supabase 執行 010_delete_account.sql' : errText(e);
+      }
+    };
+  });
+}
+
+// 隱私權政策（不用登入也能看）
+screens.privacy = () => `
+<section class="screen privacy">
+  <div>${backBtn(state.user ? 'profile' : 'start')}</div>
+  <p class="eyebrow">PRIVACY</p>
+  <h1>隱私權政策</h1>
+  <p class="sub" style="margin:-6px 0 0;font-size:12px">最後更新：2026 年 12 月 23 日</p>
+  <h2>我們收集哪些資料</h2>
+  <ul><li><b>帳號</b>：你取的暱稱、選的頭像。登入用的星際編號只存在你的裝置上，伺服器只保存由它換算出的代碼，不會保存編號本身</li>
+    <li><b>你建立或加入的航程</b>：航程名稱、日期、行程景點、備註</li>
+    <li><b>旅行紀錄</b>：你上傳的照片和文字、留言、愛心。照片上傳前會在手機上壓縮，並移除照片裡的 GPS 定位等資訊</li>
+    <li><b>帳本</b>：你記下的花費、分攤方式和還款紀錄</li>
+    <li><b>你畫的星星</b>圖檔</li></ul>
+  <p>我們<b>不會</b>收集你的電話、Email、通訊錄或所在位置，也不使用廣告追蹤。</p>
+  <h2>誰看得到</h2>
+  <ul><li>航程的內容只有<b>同一趟航程的成員</b>看得到</li>
+    <li>個人花費只有你自己看得到；你畫的星星只有你自己看得到</li>
+    <li>如果團主或船員開啟了<b>訪客連結</b>，拿到連結的人可以不登入就看到該航程的行程（不包含紀錄、照片、帳本和成員資料）</li></ul>
+  <h2>資料存放與第三方服務</h2>
+  <ul><li>資料存放在 <b>Supabase</b>（資料庫與檔案儲存服務），網頁由 <b>GitHub Pages</b> 提供</li>
+    <li>帳本的參考匯率來自 <b>ExchangeRate-API</b>，只會送出要查詢的貨幣代碼</li>
+    <li>點選地圖連結時會開啟 <b>Google Maps</b>，適用 Google 的隱私權政策</li>
+    <li>部分程式元件從 <b>jsDelivr</b> 載入</li></ul>
+  <p>我們不會販售或出租你的資料。</p>
+  <h2>保存與刪除</h2>
+  <ul><li>資料會保存到你刪除為止。你可以隨時刪除自己的紀錄、帳目，或退出航程</li>
+    <li>在「個人檔案」→「刪除帳號」可以刪除帳號與你的所有資料。你是團主的航程如果還有其他成員，會交給下一位成員繼續使用</li>
+    <li>星際編號遺失時無法找回帳號，請自行妥善保存</li></ul>
+  <h2>聯絡我們</h2>
+  <p>對隱私權有任何問題，可以到 <a href="https://github.com/lostar404/star-trip/issues" target="_blank" rel="noopener" style="color:var(--gold)">GitHub</a> 留言給作者。</p>
+</section>`;
 
 // 選頭像
 function avatarSheet() {
@@ -2185,12 +2486,14 @@ async function afterLogin() {
 
 $nav.addEventListener('click', e => {
   const b = e.target.closest('[data-go]');
-  const soon = e.target.closest('[data-soon]');
-  if (soon) { soon.classList.remove('snap'); void soon.offsetWidth; soon.classList.add('snap'); toast(`「${soon.dataset.soon}」功能即將推出`); return; }
+  const snapBtn = e.target.closest('[data-snap]');
+  if (snapBtn) { snapBtn.classList.remove('snap'); void snapBtn.offsetWidth; snapBtn.classList.add('snap'); quickSnap(); return; }
   if (!b) return;
   if (b.dataset.go === 'home') rocketHome();
   else go(b.dataset.go);
 });
+
+document.addEventListener('click', e => { if (e.target.closest('[data-privacy]')) { e.preventDefault(); go('privacy'); } });
 
 // ===== 啟動 =====
 // 小瓶擺動一開始就跑；Android 直接接上手機角度，iPhone 允許過一次後，之後點一下畫面就自動接上
@@ -2208,6 +2511,7 @@ else if (store.get('st.tilt')) document.addEventListener('click', () => enableTi
   // 訪客連結：不用登入，直接看唯讀行程
   const view = url.searchParams.get('view');
   if (view) return go('guest', { token: view });
+  if (url.searchParams.has('privacy')) return go('privacy');
   go('loading');
   try {
     const { data } = await sb.auth.getSession();
